@@ -137,6 +137,15 @@ export function Landing({ onAuthed }: { onAuthed: () => void }) {
         </section>
       </main>
 
+      <footer className="pub-wrap pub-footer" aria-label="Legal and project links">
+        <span className="pub-footer__brand">EchoLens — feedback forensics for app makers</span>
+        <nav className="pub-footer__links" aria-label="Footer">
+          <a href="/privacy">Privacy policy</a>
+          <a href="/terms">Terms of service</a>
+          <a href={GITHUB_URL} target="_blank" rel="noreferrer">GitHub</a>
+        </nav>
+      </footer>
+
       {signingIn && (
         <Login onAuthed={onAuthed} onClose={closeSignIn} onExplore={demoOn ? explore : undefined} />
       )}

@@ -226,6 +226,11 @@ export function Login({ onAuthed, onClose, onExplore }: {
                 {" "}— read-only, every screen.
               </div>
             )}
+            <div className="pub-foot pub-foot--legal">
+              <a href="/privacy">Privacy policy</a>
+              <span aria-hidden="true">·</span>
+              <a href="/terms">Terms of service</a>
+            </div>
             </>)}
           </div>
         </div>

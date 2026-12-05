@@ -12,6 +12,11 @@ initMonitoring();
 // is its own chunk rather than weight on every normal visit.
 const SharedBrief = lazy(() => import("./screens/SharedBrief").then((m) => ({ default: m.SharedBrief })));
 const ResetPassword = lazy(() => import("./screens/ResetPassword").then((m) => ({ default: m.ResetPassword })));
+const LegalPage = lazy(() => import("./screens/LegalPage").then((m) => ({ default: m.LegalPage })));
+
+function normalizePath(pathname: string): string {
+  return pathname.replace(/\/+$/, "") || "/";
+}
 
 // Links from older builds are hash routes (/#/p/2/today, /#/share/<token>):
 // bookmarks, Slack and email notifications, shared briefs. Rewrite them to the
@@ -23,8 +28,12 @@ if (legacy) window.history.replaceState(null, "", legacy);
 /** A public share link renders on its own, never mounting the signed-in app. */
 function Root() {
   const [share, setShare] = useState(() => shareToken(currentLocation()));
+  const [pathname, setPathname] = useState(() => normalizePath(window.location.pathname));
   useEffect(() => {
-    const on = () => setShare(shareToken(currentLocation()) ?? shareToken(window.location.hash));
+    const on = () => {
+      setShare(shareToken(currentLocation()) ?? shareToken(window.location.hash));
+      setPathname(normalizePath(window.location.pathname));
+    };
     window.addEventListener("popstate", on);
     window.addEventListener("hashchange", on);
     return () => {
@@ -32,8 +41,14 @@ function Root() {
       window.removeEventListener("hashchange", on);
     };
   }, []);
+  if (pathname === "/privacy") {
+    return <Suspense fallback={<Centered>Loading…</Centered>}><LegalPage kind="privacy" /></Suspense>;
+  }
+  if (pathname === "/terms") {
+    return <Suspense fallback={<Centered>Loading…</Centered>}><LegalPage kind="terms" /></Suspense>;
+  }
   // A reset or invite link: set a password before anything asks you to sign in.
-  if (window.location.pathname === "/reset-password") {
+  if (pathname === "/reset-password") {
     const token = new URLSearchParams(window.location.search).get("token") ?? "";
     return <Suspense fallback={<Centered>Loading…</Centered>}><ResetPassword token={token} /></Suspense>;
   }
