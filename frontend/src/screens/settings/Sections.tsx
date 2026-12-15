@@ -1,4 +1,5 @@
-import { CSSProperties, ReactNode, useEffect, useState } from "react";
+import { Scale } from "../../components/Scale";
+import { ReactNode, useEffect, useState } from "react";
 import { AlertSettings, CostsSummary, api } from "../../api";
 import { withToast } from "../../components/Toast";
 import { Dropdown, SerifHeadline } from "../../components/casefile";
@@ -6,9 +7,6 @@ import "../../components/casefile/casefile.css";
 import { money } from "../../format";
 import { useAsync } from "../../hooks";
 import { Button, Centered, ErrorState } from "../../ui";
-
-// Settings sections that read like the rest of the app: a serif answer first,
-// then the one panel that changes it. Admin-only writes say why when disabled.
 
 const pctOf = (a: number, b: number) => (b > 0 ? Math.min(100, (a / b) * 100) : 0);
 
@@ -21,8 +19,10 @@ export function CostsSection({ data, children }: { data: CostsSummary; children?
     <div className="ps-sections">
       {/* The budget is per product; the breakdown below is every product. Said
           outright, since the two side by side read as one number disagreeing. */}
-      <SerifHeadline as="h1" size="page">{data.product ? `${data.product}: ` : ""}{money(data.month_to_date)} of {money(data.budget)} this month.</SerifHeadline>
-      <div className="ps-panel">
+      <SerifHeadline as="h1" size="page">Costs &amp; budget</SerifHeadline>
+      <section className="ps-section">
+        <h2>Monthly budget · {data.product || "This product"}</h2>
+        <strong className="ps-budget">{money(data.month_to_date)} / {money(data.budget)}</strong>
         <div className="ps-row" style={{ justifyContent: "space-between" }}>
           <span>
             {data.per_problem != null
@@ -33,11 +33,11 @@ export function CostsSection({ data, children }: { data: CostsSummary; children?
             : `${money(data.budget - data.month_to_date)} left`}</span>
         </div>
         <div className={`ps-meter${over ? " is-over" : ""}`} role="meter" aria-label="Spent this month"
-          aria-valuemin={0} aria-valuemax={data.budget} aria-valuenow={data.month_to_date}>
+          aria-valuemin={0} aria-valuemax={data.budget} aria-valuenow={Math.min(data.month_to_date,data.budget)}>
           <span style={{ width: `${pctOf(data.month_to_date, data.budget)}%` }} />
         </div>
         <span className="ps-muted">Each problem stops at its own spending cap (in Limits), so one runaway problem can't use up the month.</span>
-      </div>
+      </section>
       {rows.length > 1 && (
         <section className="ps-section" aria-labelledby="ps-by-product">
           <h2 id="ps-by-product">Every product, this month</h2>
@@ -58,7 +58,7 @@ export function CostsSection({ data, children }: { data: CostsSummary; children?
   );
 }
 
-const Z_STEPS = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3];
+const Z_STEPS = [1, 1.5, 2, 2.5, 3];
 function sensitivityWords(z: number): string {
   if (z <= 1) return "Showing every spike EchoLens finds.";
   if (z < 2) return "Hiding the weakest spikes.";
@@ -84,15 +84,16 @@ export function SensitivitySection({ data, admin, why, onSaved }: {
   };
   return (
     <div className="ps-sections">
-      <SerifHeadline as="h1" size="page">{sensitivityWords(saved)}</SerifHeadline>
-      <div className="ps-panel">
+      <SerifHeadline as="h1" size="page">Spike sensitivity</SerifHeadline>
+      <section className="ps-section">
+        <h2>Spike detection threshold</h2>
         <div className="ps-slider">
-          <label htmlFor="ps-sensitivity" className="ps-h2" style={{ fontSize: 22 }}>How strong must a spike be?</label>
-          <input id="ps-sensitivity" type="range" min={1} max={3} step={0.25} value={z} disabled={!admin}
-            onChange={(e) => setZ(Number(e.target.value))} list="ps-z-steps"
-            aria-valuetext={`${sensitivityWords(z)} Strength ${z.toFixed(2)}`}
-            title={`Strength ${z.toFixed(2)}: how many standard deviations above its usual level a spike must be (the detector's z-score). The default is 1.00.`} />
-          <datalist id="ps-z-steps">{Z_STEPS.map((v) => <option key={v} value={v} />)}</datalist>
+          <label htmlFor="ps-sensitivity">Minimum strength · {z.toFixed(2)} standard deviations above the usual level</label>
+          <div className="ps-presets" role="group" aria-label="Strength presets">
+            {Z_STEPS.map(v=><button key={v} type="button" disabled={!admin || busy}
+              aria-pressed={z===v} onClick={()=>setZ(v)}>{v.toFixed(1)}σ</button>)}
+          </div>
+          <Scale id="ps-sensitivity" min={1} max={3} step={0.25} divisions={4} unit="σ" value={z} disabled={!admin || busy} onChange={setZ} />
           <div className="ps-slider__ends"><span>← More, weaker spikes</span><span>Fewer, stronger spikes →</span></div>
           <span className="ps-muted">{sensitivityWords(z)} {z === 1 ? "(default)" : ""} <span title="The detector's z-score">· strength {z.toFixed(2)}</span></span>
         </div>
@@ -104,18 +105,9 @@ export function SensitivitySection({ data, admin, why, onSaved }: {
           {z !== 1 && admin && <Button variant="quiet" onClick={() => setZ(1)}>Back to the default</Button>}
           {!admin && <span className="ps-muted">{why}</span>}
         </div>
-      </div>
+      </section>
     </div>
   );
-}
-
-function CheckStamp({ children, color, dashed, rotation }: {
-  children: ReactNode; color: string; dashed?: boolean; rotation: number;
-}) {
-  // A stamp with its own words (the shared Stamp prints only verdicts): the
-  // same cf-stamp look, as on the landing page's honesty checks.
-  return <span className="cf-stamp is-compact" style={{ color, borderStyle: dashed ? "dashed" : undefined,
-    "--stamp-rotation": `${rotation}deg` } as CSSProperties}>{children}</span>;
 }
 
 /** Settings → Honesty checks: read-only, from GET /guards/config. */
@@ -127,30 +119,33 @@ export function HonestySection() {
   const cap = Math.round(c.single_source_cap * 100);
   const tech = (key: string) => c.guards.find((g) => g.key === key)?.label;
   const checks = [
-    { stamp: <CheckStamp color="var(--el-ink)" rotation={-4}>EVERY CLAIM CITED</CheckStamp>, tip: tech("citation"),
+    { stamp: "EVERY CLAIM CITED", tip: tech("citation"),
       on: c.claim_grounding, text: "A sentence without proof is taken out of the answer and shown separately as a hunch." },
-    { stamp: <CheckStamp color="var(--el-amber)" dashed rotation={3}>TWO WITNESSES</CheckStamp>,
+    { stamp: "TWO WITNESSES",
       tip: `${tech("two_source")} · ${tech("single_source_cap")}`, on: true,
       text: `One kind of source is only a hunch, capped at ${cap}% sure. Confirming needs ${c.two_source.min_items} pieces of proof from ${c.two_source.min_sources} independent kinds.` },
-    { stamp: <CheckStamp color="var(--el-pencil-blue)" rotation={-2}>CAUSE CAME FIRST</CheckStamp>, tip: tech("temporal_order"),
+    { stamp: "CAUSE CAME FIRST", tip: tech("temporal_order"),
       on: c.temporal_order, text: "A release can't be blamed for complaints that started before it shipped." },
-    { stamp: <CheckStamp color="var(--el-stamp-red)" rotation={4}>TRIED TO DISPROVE IT</CheckStamp>, tip: "Counter-evidence pass",
+    { stamp: "TRIED TO DISPROVE IT", tip: "Counter-evidence pass",
       on: true, text: "Before confirming, EchoLens looks for evidence against its own answer." },
   ];
   return (
     <div className="ps-sections">
-      <SerifHeadline as="h1" size="page">Four checks every answer must pass.</SerifHeadline>
-      <p className="ps-note">They are written in code, not in a prompt, and can't be loosened here — or anywhere in settings.
-        When the proof isn't there, EchoLens says “not sure”.</p>
-      <div className="ps-checks">
-        {checks.map((x) => (
-          <div key={x.tip} className="ps-check" title={x.tip}>
-            {x.stamp}
+      <SerifHeadline as="h1" size="page">Honesty checks</SerifHeadline>
+      <p className="ps-note">These checks run on the server. You can inspect their status here.</p>
+      <section className="ps-section">
+        <h2>Evidence requirements</h2>
+        <div className="ps-gates">
+        {checks.map((x,i) => (
+          <div key={x.stamp} className="ps-check" title={x.tip}>
+            <strong>0{i+1} // {x.stamp}</strong>
+            <span className={"ps-state "+(x.on?"is-healthy":"is-late")}>{x.on ? "On" : "Off"}</span>
             <div>{x.text}</div>
             {!x.on && <span className="ps-muted">Turned off on this server.</span>}
           </div>
         ))}
-      </div>
+        </div>
+      </section>
     </div>
   );
 }
@@ -181,7 +176,8 @@ export function IntegrationsSection({ admin, why, trackers }: { admin: boolean; 
     : a.slack_connected ? "Alerts are on, and go to Slack." : "Alerts are on — Slack isn't connected yet.";
   return (
     <div className="ps-sections">
-      <SerifHeadline as="h1" size="page">{answer}</SerifHeadline>
+      <SerifHeadline as="h1" size="page">Integrations</SerifHeadline>
+      <p className="ps-note">{answer}</p>
       <section className="ps-section" aria-labelledby="ps-alerts">
         <h2 id="ps-alerts">Alerts</h2>
         <div>

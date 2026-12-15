@@ -1,6 +1,6 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { ReactNode, FormEvent, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
-  CASE_VIEW_FILTERS, CaseRow, CaseViewParams, Incident, SavedView, SignalRow, SpikeCategory, ThemeCandidate,
+  CASE_VIEW_FILTERS, CaseRow, CaseViewParams, ConfirmedFix, TodayFocus, Incident, SavedView, SignalRow, SpikeCategory, ThemeCandidate,
   api, canReview, errorMessage, isGuest,
 } from "../api";
 import { toast, withToast } from "../components/Toast";
@@ -10,15 +10,20 @@ import { SEVERITY } from "../status";
 import { C, R, S, T } from "../theme";
 import { Button, ErrorState, Skeleton } from "../ui";
 import { Icon } from "../components/Icon";
-import { Dropdown, EmptyState, ListRow, PillTabs, SerifHeadline } from "../components/casefile";
+import { DotChart } from "../components/charts/DotChart";
+import { Dropdown, EmptyState, PillTabs, SerifHeadline, Stamp } from "../components/casefile";
 import {
   CATEGORY_GROUPS, LEGACY_TABS, PROBLEM_TABS, ProblemSort, ProblemTab, SORTS, detailLine, headline,
-  inTab, needsDecision, sortRows, verdictOf,
+  inTab, isWatching, needsDecision, sortRows, verdictOf,
 } from "./cases/problems";
 import {
   IncidentRow, MutedTopics, OverrideBody, SpikeRow, ThemeMenu, ThemeRow, strengthOf, typeLabel,
 } from "./cases/SpikeRows";
+import { DemoFinding } from "./DemoFinding";
 import "./cases/cases.css";
+import { EvidencePanel, FixPanel, RequestPanel } from "./cases/ProblemPanels";
+
+const SpecModal = lazy(() => import("../components/SpecModal").then(m => ({default:m.SpecModal})));
 
 interface Props {
   productName: string | null;
@@ -27,6 +32,9 @@ interface Props {
   setParams: (next: Record<string, string | null>) => void;
   onOpenCase: (id: number, status?: string) => void;
   onNewCase: () => void;
+  onSignIn?: () => void;
+  onOpenReplies: (id:number) => void;
+  onGoPlan: (item?: string | number) => void;
   reloadKey: number;
   bumpReload: () => void;
 }
@@ -51,13 +59,11 @@ type Item =
 /**
  * Problems — every problem, by verdict, and the new spikes waiting for a call.
  *
- * Opens with a serif answer ("3 problems need a decision · 2 new spikes to look
- * at"), then the problems as case-file rows (verdict stamp · title · one muted
- * line), then New spikes grouped by what they are about. Filters, tabs and sort
- * live in the URL so a view is a link you can send.
+ * The visible verdict, filters and sorting live in the URL. The lead record
+ * gets the daily breakdown without requesting a timeline for every card.
  */
 export function Cases({
-  productName, productId = null, params, setParams, onOpenCase, onNewCase, reloadKey, bumpReload,
+  productName, productId = null, params, setParams, onOpenCase, onNewCase, onOpenReplies, onGoPlan, onSignIn, reloadKey, bumpReload,
 }: Props) {
   // Order matters to the render checks in scripts/: cases first, then themes.
   const view = useAsync(() => api.cases(), [reloadKey]);
@@ -69,7 +75,9 @@ export function Cases({
   const [busy, setBusy] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<number | null>(null);
   const [runningNow, setRunningNow] = useState<number | null>(null);
-  const [moreOpen, setMoreOpen] = useState(!!(params.sev || params.range));
+  const [spec, setSpec] = useState<ThemeCandidate | null>(null);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [dismissing, setDismissing] = useState(false);
   const [reason, setReason] = useState("");
   // Local mirror of the search box: writing the URL on every keystroke hit
@@ -91,7 +99,7 @@ export function Cases({
     requestAnimationFrame(() => spikesRef.current?.scrollIntoView({ block: "start" }));
   }, [params.signals, view.data]);
 
-  const reviewer = canReview();
+  const reviewer = canReview() && !isGuest();
   const legacy = LEGACY_TABS[params.tab ?? ""] ?? null;
   const tab: ProblemTab = PROBLEM_TABS.some((t) => t.id === params.tab) ? params.tab as ProblemTab : "all";
   const sort: ProblemSort = SORTS.some((s) => s.id === params.sort) ? params.sort as ProblemSort : "important";
@@ -120,6 +128,16 @@ export function Cases({
     }), sort);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [all, tab, legacy, sev, source, range, q, sort]);
+  const leadId = rows[0]?.id ?? null;
+  const lead = useAsync(async () => {
+    if (leadId == null) return null;
+    const timeline = await api.timeline(30, leadId);
+    return { id:leadId, days:timeline.theme?.series };
+  }, [leadId, productId, reloadKey]);
+  const overview = useAsync(() => leadId == null ? Promise.resolve(null) : api.overview(leadId),
+    [leadId, productId, reloadKey]);
+  const monitor = tab === "watching" || tab === "fixed";
+  const watches = useAsync(() => monitor ? api.fixwatch() : Promise.resolve(null), [monitor, productId, reloadKey]);
   const filtered = !!(sev || source || range || q);
   // Requests waiting under New spikes count toward the Requests tab: it said
   // "Requests 0" above two listed requests.
@@ -145,7 +163,7 @@ export function Cases({
       category: signal.category ?? "bug", signal })),
     ...themes.map((theme) => ({ kind: "theme" as const, key: theme.slug, z: -1,
       category: theme.category ?? "bug", theme })),
-    ...requests.map((theme) => ({ kind: "request" as const, key: theme.slug, z: -2,
+    ...(tab === "requests" && !legacy ? [] : requests).map((theme) => ({ kind: "request" as const, key: theme.slug, z: -2,
       category: "feature_request" as const, theme })),
   ];
   const rank = (i: Item) => i.kind === "incident" ? SEV_RANK[strengthOf(i.incident)]
@@ -249,28 +267,65 @@ export function Cases({
 
   const decide = open.filter(needsDecision).length;
   const fixed = open.filter((c) => verdictOf(c) === "fixWorked").length;
+  const titles: Record<ProblemTab, string> = {
+    all: open.length ? `${open.length} ${plural(open.length, "problem")} · ${decide} awaiting a decision` : headline(decide, spikeCount, 0),
+    confirmed: `${tabCount("confirmed")} confirmed · corroborated findings`,
+    hunches: `${tabCount("hunches")} early hunches · awaiting proof`,
+    requests: `${tabCount("requests")} feature requests`,
+    watching: `${tabCount("watching")} under watch`,
+    fixed: `${fixed} verified ${plural(fixed, "fix", "fixes")}`,
+  };
+  const matchingRequests = tab === "requests" && !legacy && !sev && !source && !range
+    ? requests.filter(t => t.statement.toLowerCase().includes(q.trim().toLowerCase())) : [];
   const firstDay = !!view.data && all.length === 0 && !filtered && !legacy && tab === "all" && spikeCount > 0;
+
+  const maxRequests = Math.max(1, ...requests.map(t => t.count));
+  const renderRecord = (r: CaseRow) => {
+    if (legacy || r.id == null) return row(r);
+    const id = r.id;
+    const onOpen = () => onOpenCase(id, r.status);
+    const days = lead.data?.id === id ? lead.data.days : undefined;
+    if (monitor) return <FixPanel key={id} row={r} days={days} onOpen={onOpen} onReplies={() => onOpenReplies(id)}
+      fix={overview.data?.confirmed_fixes?.find(f => f.investigation_id === id)}
+      watch={watches.data?.watches.find(w => w.investigation_id === id)} />;
+    if (tab === "confirmed" || tab === "hunches") return <EvidencePanel key={id} row={r}
+      daily={days?.map(d => d.negative)} onOpen={onOpen} onPlan={() => onGoPlan(id)}
+      metrics={overview.data?.focus?.investigation_id === id ? overview.data.focus : undefined} />;
+    return row(r);
+  };
 
   const row = (r: CaseRow) => (
     <ListRowWithExtra key={r.id != null ? `c-${r.id}` : `q-${r.queue_id}`} row={r} reviewer={reviewer}
+      daily={lead.data?.id === r.id ? lead.data?.days?.map(d => d.negative) : undefined}
+      metrics={overview.data?.focus?.investigation_id === r.id ? overview.data?.focus : undefined}
+      fix={overview.data?.confirmed_fixes?.find(f => f.investigation_id === r.id)}
       busy={(r.queue_id != null && cancelling === r.queue_id) || runningNow === r.queue_id}
       onOpen={() => r.id != null && onOpenCase(r.id, r.status)}
       onCancel={() => cancelQueued(r)} onRunNow={() => runNow(r)} />
   );
 
+  if (isGuest() && params.example === "1" && productId != null) {
+    return <div className="pr-screen" key="sample">
+      <main className="pr-main">
+        <Button size="sm" variant="ghost" onClick={() => setParams({example:null})}>← Back to problems</Button>
+        <DemoFinding productId={productId} guided onOpen={onOpenCase} onSignIn={onSignIn} />
+      </main>
+    </div>;
+  }
+
   return (
-    <div className="pr-screen">
+    <div className="pr-screen" aria-busy={view.loading}>
       <main className="pr-main">
         <header className="pr-head">
-          <div className="pr-head__meta">
-            <span>{product ?? "This product"} · <b>{open.length}</b> {plural(open.length, "problem")}
-              {fixed > 0 && <> · {fixed} fixed</>}</span>
-            <span className="pr-head__spacer" />
-            {reviewer && <Button variant="ghost" size="sm" icon="plus" onClick={onNewCase}>New problem</Button>}
-          </div>
           <SerifHeadline as="h1" size="page">
-            {view.data ? headline(decide, spikeCount, open.length) : "Problems"}
+            {view.data ? legacy?.label ?? titles[tab] : "Problems"}
           </SerifHeadline>
+          <div className="pr-head__meta">
+            {!firstDay && <button type="button" className="pr-tools-toggle" aria-label="Search, sort and saved views" aria-expanded={toolsOpen} aria-controls="pr-tools" onClick={() => setToolsOpen(v => !v)}><Icon name="search" size={16}/></button>}
+            {isGuest() && !firstDay && <Button variant="ghost" size="sm" onClick={() => setParams({example:"1"})}>Example case</Button>}
+            {reviewer && <Button variant="ghost" size="sm" icon="plus" onClick={onNewCase}>New investigation</Button>}
+            {!firstDay && <Button variant="ghost" size="sm" aria-haspopup="dialog" onClick={() => setMoreOpen(true)}>Filters {filtered ? "●" : "▾"}</Button>}
+          </div>
         </header>
 
         {/* A product's first days: no problem exists yet, only spikes. Six tabs
@@ -278,41 +333,28 @@ export function Cases({
             pushed the spikes — the only content — below the fold. */}
         {!firstDay && <>
         {/* tabs, source, search, sort — every value is in the URL */}
-        <div style={{ display: "flex", flexDirection: "column", gap: S[3] }}>
-          <div className="pr-toolbar">
+        <div className="problem-tools">
             <PillTabs label="Problems by verdict" panelId="pr-problems" value={legacy ? "all" : tab}
-              tabs={PROBLEM_TABS.map((t) => ({ id: t.id, label: view.data && t.id !== "all"
-                ? `${t.label} ${tabCount(t.id)}` : t.label }))}
+              tabs={PROBLEM_TABS.map((t) => ({ id: t.id, label: view.data
+                ? `${t.label} · ${tabCount(t.id)}` : t.label }))}
               onChange={(t) => setParams({ tab: t === "all" ? null : t })} />
-            <span className="pr-toolbar__spacer" />
-            <Dropdown label="Where it came from" value={source || ""}
-              options={[{ value: "", label: "Any source" }, ...sources.map((s) => ({ value: s, label: typeLabel(s) }))]}
-              onChange={(v) => setParams({ source: v || null })} />
-            <input className="pr-search" type="search" value={search} onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search problems…" aria-label="Search problems" />
-          </div>
-          <div className="pr-toolbar">
-            <SavedViewsBar key={productId ?? "none"} productId={productId} params={{ ...params, q: search }}
-              onApply={(next) => { setSearch(next.q ?? ""); setParams(next); }} />
-            <span className="pr-toolbar__spacer" />
-            <Dropdown label="Sort" align="end" value={sort}
+          <div id="pr-tools" className={"pr-toolbar" + (toolsOpen ? " is-open" : "")}>
+            <Dropdown label="Sort" value={sort}
               options={SORTS.map((s) => ({ value: s.id, label: s.label }))}
               onChange={(v) => setParams({ sort: v === "important" ? null : v })} />
-            <button type="button" className="pr-more" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
-              {moreOpen ? "Fewer filters" : "More filters"}
-            </button>
+            <span className="pr-period">Timeframe · {RANGES.find(r => r.key === range)?.label} {source && " · " + typeLabel(source)} {sev && " · " + sev}</span>
+            <input className="pr-search" type="search" value={search} onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search problems…" aria-label="Search problems" />
+            <span className="pr-toolbar__spacer" />
+            <SavedViewsBar key={productId ?? "none"} productId={productId} params={{ ...params, q: search }}
+              onApply={(next) => { setSearch(next.q ?? ""); setParams(next); }} />
           </div>
-          {moreOpen && (
-            <div className="pr-filters-extra">
-              <Dropdown label="Severity" value={sev || ""}
-                options={[{ value: "", label: "Any severity" }, ...Object.entries(SEVERITY).map(([k, m]) => (
-                  { value: k, label: k === "unknown" ? "Impact unknown" : `${m.label} severity` }))]}
-                onChange={(v) => setParams({ sev: v || null })} />
-              <Dropdown label="Time range" value={range}
-                options={RANGES.map((r) => ({ value: r.key, label: r.label }))}
-                onChange={(v) => setParams({ range: v || null })} />
-            </div>
-          )}
+          {filtered && <div className="pr-filter-summary">
+            <span>{rows.length + matchingRequests.length} results · {[q && "“" + q + "”",sev,source && typeLabel(source),range && "Last " + range + " days"].filter(Boolean).join(" / ")}</span>
+            <button type="button" onClick={() => { setSearch(""); setParams({sev:null,source:null,range:null,q:null}); }}>Clear filters ×</button>
+          </div>}
+          {moreOpen && <ProblemFilters sources={sources} initial={{sev,source,range}} onClose={() => setMoreOpen(false)}
+            onApply={(filters) => { setParams(filters); setMoreOpen(false); }} />}
           {legacy && (
             <span className="pr-chip">Showing: {legacy.label}
               <button type="button" onClick={() => setParams({ tab: null })}>Show all</button></span>
@@ -324,7 +366,7 @@ export function Cases({
             <ErrorState onRetry={view.reload} />
           ) : view.loading && !view.data ? (
             <Skeleton rows={4} />
-          ) : rows.length === 0 ? (
+          ) : rows.length === 0 && !matchingRequests.length ? (
             <EmptyState title={filtered ? "Nothing matches those filters." : emptyTitle(tab, product)}
               action={filtered ? (
                 <Button onClick={() => { setSearch(""); setParams({ sev: null, source: null, range: null, q: null }); }}>
@@ -340,8 +382,16 @@ export function Cases({
                   : emptyBody(tab, spikeCount)}
             </EmptyState>
           ) : (
-            <div className="pr-list">{rows.map(row)}</div>
+            <div className="pr-list" data-view={tab}>
+              {rows.map(renderRecord)}
+              {matchingRequests.map((t, i) => <RequestPanel key={t.slug} request={t} index={i} maxCount={maxRequests}
+                onPlan={() => onGoPlan(t.slug)} onSpec={() => setSpec(t)} />)}
+            </div>
           )}
+          {!legacy && tab === "all" && rows.length > 0 && <footer className="pr-total">
+            <span>{rows.length} {plural(rows.length, "problem")} shown · {rows.filter(needsDecision).length} awaiting a decision</span>
+            <Button onClick={() => onGoPlan()}>Open fix plan &amp; export options →</Button>
+          </footer>}
           {!legacy && tab === "all" && dismissedCases.length > 0 && (
             <details className="pr-disclosure" style={{ marginTop: S[3] }}>
               <summary>{dismissedCases.length} dismissed {plural(dismissedCases.length, "problem")}</summary>
@@ -351,8 +401,10 @@ export function Cases({
         </section>
         </>}
 
-        {/* ── New spikes: noticed, not yet a problem ── */}
-        <section ref={spikesRef} className="pr-section" aria-labelledby="pr-spikes-title" style={{ scrollMarginTop: 16 }}>
+        {spec && <Suspense fallback={<p role="status">Opening the request…</p>}><SpecModal slug={spec.slug} title={spec.statement} onClose={() => setSpec(null)} /></Suspense>}
+
+        {/* Keep the investigation queue available without duplicating requests in their own tab. */}
+        {(tab === "all" || !!legacy || items.length > 0 || !!candidates.error || selectedCount > 0) && <section ref={spikesRef} className="pr-section" aria-labelledby="pr-spikes-title" style={{ scrollMarginTop: 16 }}>
           <div className="pr-section__head">
             <SerifHeadline as="h2" size="section" id="pr-spikes-title">New spikes</SerifHeadline>
             <span style={{ fontSize: T.sm, color: C.muted }}>{items.length} waiting</span>
@@ -454,7 +506,7 @@ export function Cases({
               </div>
             </details>
           )}
-        </section>
+        </section>}
 
         {/* one decision for any number of picks */}
         {reviewer && selectedCount > 0 && (
@@ -495,13 +547,49 @@ export function Cases({
 }
 
 /** A problem row, plus the one line of actions a queued row needs. */
-function ListRowWithExtra({ row, reviewer, busy, onOpen, onCancel, onRunNow }: {
+function ListRowWithExtra({ row, daily, metrics, fix, reviewer, busy, onOpen, onCancel, onRunNow }: {
+  daily?: number[]; metrics?: TodayFocus | null; fix?: ConfirmedFix;
   row: CaseRow; reviewer: boolean; busy: boolean; onOpen: () => void; onCancel: () => void; onRunNow: () => void;
 }) {
   const est = row.estimate;
+  const variant = verdictOf(row);
+  const status = isWatching(row) ? "Inspect watch" : variant === "fixWorked" ? "View resolution" :
+    variant === "hunch" ? "Investigate" : variant === "live" ? "Watch live" : "See proof";
+  const confidence = row.confidence == null ? null : Math.round(row.confidence * 100);
+  const trend = daily?.some(n => n > 0) ? daily : row.spark;
+  const drag = variant === "confirmed" && !isWatching(row) ? metrics?.rating_drag : null;
+  const share = metrics?.one_star_share?.pct;
+  const quoted = variant === "confirmed" && !isWatching(row) && metrics?.quote?.text;
+  const after = fix?.post_rate;
+  const before = fix?.baseline_rate;
+  const verified = variant === "fixWorked" && after != null && before != null;
+  const mark = isWatching(row) ? "Watching" : variant === "fixWorked" ? "Verified resolution" : row.severity;
+  const note = verified ? "Complaints fell from " + before.toFixed(2) + " to " + after.toFixed(2) + " per day" +
+    (fix?.fixed_in_version ? " after " + fix.fixed_in_version : "") : quoted ? "“" + quoted + "”" : detailLine(row);
   return (
     <>
-      <ListRow variant={verdictOf(row)} title={row.title} detail={detailLine(row)} onClick={onOpen} />
+      <button type="button" className={"problem-record is-" + variant} data-case-id={row.id ?? undefined} onClick={onOpen} disabled={row.id == null}>
+        <span className="record-meta">
+          <Stamp variant={variant} compact detail={confidence != null ? `${confidence}%` : undefined} />
+          <span>{[mark, typeLabel(row.source)].filter(Boolean).join(" · ")}</span>
+        </span>
+        <span className="record-body">
+          <span className="record-index"><Icon name={variant === "fixWorked" ? "check" : variant === "request" ? "comment" : "warning"} size={24}/>
+            [ {String(row.id ?? row.queue_id ?? 0).padStart(2, "0")} ]</span>
+          <strong>{row.title}</strong>
+          {verified ? <span className="record-recovery">↓ {after.toFixed(2)} / day</span>
+            : trend?.length ? <DotChart compact label={trend === daily ? "Matching complaints per day" : "Weekly complaints"} values={trend} />
+            : <span className="record-signal" aria-hidden />}
+        </span>
+        <span className="record-foot">
+          {drag != null && drag > 0 && <span className="record-impact">−{drag.toFixed(2)}★ impact</span>}
+          {share != null && variant !== "fixWorked" && <span>{share}% of 1★</span>}
+          {row.trust && <span>{row.trust.evidence_count} {plural(row.trust.evidence_count, "exhibit")} · {row.trust.distinct_sources} {plural(row.trust.distinct_sources, "source")}</span>}
+          {confidence != null && <meter min={0} max={100} value={confidence} aria-label="Confidence" />}
+          {row.id != null && <b>[ {status} → ]</b>}
+        </span>
+        {note && <span className="record-note">{note}</span>}
+      </button>
       {row.status === "queued" && reviewer && (
         <div className="pr-extra">
           {row.deferred && est && (
@@ -613,7 +701,10 @@ export function SavedViewsBar({ productId, params, onApply }: {
             `${rows.length} saved ${plural(rows.length, "view")}`}
         </span>
       </div>
-      {editing !== undefined && <form onSubmit={(e) => {
+      {editing !== undefined && <ProblemModal title={editing ? "Rename view" : "Save filtered view"}
+        busy={busy} onClose={() => { setEditing(undefined); setError(null); }}>
+        <p>{Object.entries(editing?.params ?? current).map(([key,value]) => key + " · " + value).join(" / ") || "All problems"}</p>
+        <form onSubmit={(e) => {
         e.preventDefault();
         if (!name.trim() || busy) return;
         return mutate(() => editing
@@ -627,11 +718,13 @@ export function SavedViewsBar({ productId, params, onApply }: {
         </button>
         <button className="el-btn el-btn--ghost el-btn--sm" type="button" disabled={busy}
           onClick={() => { setEditing(undefined); setError(null); }}>Cancel</button>
-      </form>}
+      </form>
+      {error && <p role="alert">{error}</p>}
+      </ProblemModal>}
       {views.error && <div role="alert" style={{ fontSize: T.sm, color: C.ink }}>
         Couldn't load saved views. <button className="el-btn el-btn--sm" onClick={views.reload}>Retry</button>
       </div>}
-      {error && <div role="alert" style={{ fontSize: T.sm, color: C.ink }}>{error}</div>}
+      {error && editing === undefined && <div role="alert" style={{ fontSize: T.sm, color: C.ink }}>{error}</div>}
     </div>
   );
 }
@@ -681,4 +774,41 @@ function PickPreview({ picks, titleOf, onStart, onCancel }: {
       </div>
     </div>
   );
+}
+
+function ProblemModal({ title, children, onClose, busy = false, side = false }: {
+  title:string; children:ReactNode; onClose:()=>void; busy?:boolean; side?:boolean;
+}) {
+  const ref = useDialog(onClose, true, !busy);
+  return <div className={"problem-shade" + (side ? " is-side" : "")}
+    onClick={e => { if (!busy && e.target === e.currentTarget) onClose(); }}>
+    <div className="problem-modal" role="dialog" aria-modal="true" aria-label={title} ref={ref}>
+      <header><h2>{title}</h2><button type="button" className="el-btn" disabled={busy} aria-label="Close" onClick={onClose}>×</button></header>
+      {children}
+    </div>
+  </div>
+}
+
+type FilterSet = { sev:string; range:string; source:string };
+function ProblemFilters({ initial, sources, onApply, onClose }: {
+  initial:FilterSet; sources:string[]; onApply:(filters:Record<keyof FilterSet,string|null>)=>void; onClose:()=>void;
+}) {
+  const [draft, setDraft] = useState(initial);
+  return <ProblemModal title="Filter problems" side onClose={onClose}>
+    <form onSubmit={e => { e.preventDefault(); onApply({sev:draft.sev || null, range:draft.range || null, source:draft.source || null}); }}>
+      <label>Severity<select value={draft.sev} onChange={e => setDraft({...draft, sev:e.target.value})}>
+        <option value="">Any severity</option>
+        {Object.entries(SEVERITY).map(([k,m]) => <option value={k} key={k}>{m.label}</option>)}
+      </select></label>
+      <label>Data source<select value={draft.source} onChange={e => setDraft({...draft, source:e.target.value})}>
+        <option value="">Any source</option>
+        {sources.map(s => <option key={s} value={s}>{typeLabel(s)}</option>)}
+      </select></label>
+      <label>Time range<select value={draft.range} onChange={e => setDraft({...draft, range:e.target.value})}>
+        {RANGES.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
+      </select></label>
+      <footer><Button type="button" onClick={() => setDraft({sev:"",source:"",range:""})}>Reset</Button>
+        <Button variant="primary" type="submit">Apply filters →</Button></footer>
+    </form>
+  </ProblemModal>
 }

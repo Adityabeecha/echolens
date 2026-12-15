@@ -18,7 +18,11 @@ export function GoodNews({ fixes, watches, onOpen, onReload }: {
   const older = watches.filter(w => w.status === "confirmed" && !w.dismissed_today && !recent.has(w.id));
   const active = watches.filter(w => ["issue_open", "watching", "waiting_for_release", "inconclusive"].includes(w.status));
   return <div className="today-stack">
-    {fixes.map(f => <ConfirmedCard key={f.watch_id} fix={f} onOpen={onOpen} onReload={onReload} />)}
+    {fixes.length > 0 && <ConfirmedCard key={fixes[0].watch_id} fix={fixes[0]} onOpen={onOpen} onReload={onReload} />}
+    {fixes.length > 1 && <details className="today-details">
+      <summary>{fixes.length - 1} more verified {fixes.length === 2 ? "fix" : "fixes"}</summary>
+      {fixes.slice(1).map(f => <ConfirmedCard key={f.watch_id} fix={f} onOpen={onOpen} onReload={onReload} />)}
+    </details>}
     {active.map(w => <div key={w.id} className="today-watch">
       <Button variant="quiet" onClick={() => onOpen(w.investigation_id, "resolved")}>
         Checking your {fixTopic(w.metric)} fix</Button><span> · {w.status === "inconclusive" ? "the result needs your review" : watchProgress(w)}</span>
@@ -45,14 +49,16 @@ function ConfirmedCard({ fix, onOpen, onReload }: {
     if (result) { setHidden(true); onReload(); }
   };
   if (hidden) return null;
-  return <GoodNewsCard title={fixTitle(fix.metric)} action={<div className="today-actions">
+  const result = fix.post_rate === 0 ? " · 0 complaints" : fix.drop_pct != null && fix.drop_pct > 0 ? " · ↓" + Math.round(fix.drop_pct) + "%" : "";
+  return <GoodNewsCard title={fixTitle(fix.metric).replace(/\.$/, "") + result} action={<div className="today-actions">
     {fix.reply_count > 0 && <Button variant="primary" onClick={() => openEngineering(fix.investigation_id, true)}>
-      Write to the {fix.reply_count} {fix.reply_count === 1 ? "reviewer" : "reviewers"}</Button>}
+      Draft {fix.reply_count} {fix.reply_count === 1 ? "reply" : "replies"} →</Button>}
     <Button variant="quiet" onClick={() => onOpen(fix.investigation_id, "verified_fixed")}>See the proof</Button>
     {canReview() && !isGuest() && <Button variant="quiet" loading={busy} onClick={dismiss}>Dismiss</Button>}
   </div>}>
-    <p className="today-fix-sentence">{fixSentence(fix)}</p>
-    {fix.chart && <details className="today-fix-chart"><summary>Compare complaints before and after</summary>
-      <BeforeAfterChart chart={fix.chart} compact /></details>}
+    <details className="today-fix-chart"><summary>Before &amp; after</summary>
+      <p className="today-fix-sentence">{fixSentence(fix)}</p>
+      {fix.chart && <BeforeAfterChart chart={fix.chart} compact />}
+    </details>
   </GoodNewsCard>;
 }

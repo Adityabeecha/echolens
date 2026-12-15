@@ -1,14 +1,11 @@
-/** Sonar Prism: the exact 34-unit mark from design/approved/today.html. */
 export function Logo({ size = 28, live = false, title = "EchoLens", decorative = false }: {
   size?: number; live?: boolean; title?: string; decorative?: boolean;
 }) {
   return <svg width={size} height={size} viewBox="0 0 34 34" className={`el-logo${live ? " is-live" : ""}`}
     role={decorative ? undefined : "img"} aria-hidden={decorative || undefined}
     aria-label={decorative ? undefined : live ? `${title} — investigating now` : title}>
-    <circle cx="9" cy="17" r="3" fill="var(--el-ink)" />
-    <circle className="el-logo__echo" cx="9" cy="17" r="8" fill="none" stroke="var(--el-ink)" strokeWidth="1.4" opacity=".3" />
-    <path d="M18 9 L25 17 L18 25 Z" fill="none" stroke="var(--el-ink)" strokeWidth="1.8" strokeLinejoin="round" />
-    <path d="M25 17 H31" fill="none" stroke="var(--el-stamp-red)" strokeWidth="2.4" strokeLinecap="round" />
+    <path fill="currentColor" d="M10 10V4a3 3 0 0 1 3-3h4c9 0 16 7 16 16v4a3 3 0 0 1-3 3h-6v-7a7 7 0 0 0-7-7Z"/>
+    <path className="el-logo__echo" fill="currentColor" d="M24 24v6a3 3 0 0 1-3 3h-4C8 33 1 26 1 17v-4a3 3 0 0 1 3-3h6v7a7 7 0 0 0 7 7Z"/>
   </svg>;
 }
 export function LogoLockup({ size = 28, live = false, subtitle }: { size?: number; live?: boolean; subtitle?: string }) {

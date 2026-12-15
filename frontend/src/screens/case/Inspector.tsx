@@ -59,7 +59,7 @@ export function EvidenceDetail({ evidence, inv, onReload }: {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: S[3] }}>
+    <div className="evidence-body">
       <div style={{ display: "flex", alignItems: "center", gap: S[2], flexWrap: "wrap" }}>
         <span style={{ fontFamily: mono, fontSize: T.base, color: rejected ? C.faint : C.accent }}>
           {evidence.id}
@@ -76,17 +76,12 @@ export function EvidenceDetail({ evidence, inv, onReload }: {
         )}
       </div>
 
-      <blockquote style={{ margin: 0, padding: 16, background: C.bgRaised, border: `1px solid ${C.border}`,
-                           borderRadius: R.control, fontSize: T.base, lineHeight: "var(--el-lh-normal)",
-                           color: rejected ? C.dim : C.text2, overflowWrap: "anywhere",
-                           textDecoration: rejected ? "line-through" : undefined,
-                           textDecorationColor: C.ghost }}>
+      <blockquote className={rejected ? "is-rejected" : ""}>
         “{evidence.snippet}”
       </blockquote>
       {evidence.translation && <TranslationNote translation={evidence.translation} defaultOpen />}
 
-      <div style={{ fontSize: T.sm, color: C.muted, lineHeight: "var(--el-lh-normal)",
-                    display: "flex", flexDirection: "column", gap: S[1] }}>
+      <div className="evidence-facts">
         <div style={{ overflowWrap: "anywhere" }}>
           <span style={{ color: C.faint }}>Source</span> —{" "}
           {href ? (

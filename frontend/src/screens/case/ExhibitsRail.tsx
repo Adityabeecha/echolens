@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { ReactNode, useState } from "react";
 import { Investigation, api, canReview } from "../../api";
 import { withToast } from "../../components/Toast";
 import { Exhibit as ExhibitCard } from "../../components/casefile";
@@ -38,18 +38,17 @@ export function ExhibitsRail({ inv, exhibits, lit, onPick, onDetails, onReload, 
   heading?: boolean;
 }) {
   const kinds = new Set(exhibits.map((x) => x.kind.replace(/ ★\d| #\d+/g, ""))).size;
-  const firstLit = exhibits.find((x) => lit.has(x.letter))?.letter;
-  const refs = useRef<Record<string, HTMLDivElement | null>>({});
-  // Bring the first lit exhibit into view inside the rail when it changes.
-  useEffect(() => {
-    if (firstLit) refs.current[firstLit]?.scrollIntoView({ block: "nearest" });
-  }, [firstLit]);
-
+  const sheet = !heading;
+  const selectedExhibit = exhibits.find(x => lit.has(x.letter)) ?? exhibits[0];
+  const displayed = sheet && selectedExhibit ? [selectedExhibit] : exhibits;
+  const [filter, setFilter] = useState("all");
+  const groups = Array.from(new Set(exhibits.map(x => x.evidence.source)));
+  const activeFilter = groups.includes(filter) ? filter : "all";
   return (
     <aside aria-label="Exhibits" className={`cv-rail ${className}`}>
       {heading && (
         <div className="cv-rail__head">
-          <h2>Exhibits</h2>
+          <h2>02 // Exhibits</h2>
           <span>{exhibits.length} {exhibits.length === 1 ? "piece" : "pieces"} · {kinds} {kinds === 1 ? "kind" : "kinds"}</span>
         </div>
       )}
@@ -58,19 +57,41 @@ export function ExhibitsRail({ inv, exhibits, lit, onPick, onDetails, onReload, 
           {inv.status === "running" ? "Proof appears here as EchoLens finds it." : "No proof was recorded for this problem."}
         </p>
       )}
-      {exhibits.map((x, i) => {
+      {sheet && <div className="cv-exhibit-pick" role="group" aria-label="Choose exhibit">
+        {exhibits.map(x => <button key={x.letter} type="button" aria-pressed={x === selectedExhibit}
+          aria-label={"Select exhibit " + x.letter} onClick={() => onPick(x.letter)}>[ {x.letter} ]</button>)}
+      </div>}
+      {!sheet && className.includes("filterable") && groups.length > 1 &&
+        <div className="cv-exhibit-pick" role="group" aria-label="Evidence sources">
+          {["all", ...groups].map(s => <button key={s} type="button" aria-pressed={activeFilter === s} onClick={() => setFilter(s)}>
+            {s === "all" ? "All · " + exhibits.length : s.replaceAll("_", " ") + " · " + exhibits.filter(x => x.evidence.source === s).length}
+          </button>)}
+        </div>}
+      {displayed.filter(x => activeFilter === "all" || x.evidence.source === activeFilter).map((x, i) => {
         const selected = lit.has(x.letter);
         const q = quoteWith(x);
         return (
-          <div key={x.id} ref={(el) => { refs.current[x.letter] = el; }}
+          <div key={x.id} id={heading ? "case-exhibit-" + x.letter : undefined}
+            data-cited={x.cited && !x.evidence.rejected && x.citation?.claim_spans.length ? x.letter : undefined}
             className={`cv-exhibit-wrap${q.exact ? " cv-exact" : ""}${x.evidence.rejected ? " cv-struck" : ""}`}>
             <ExhibitCard letter={x.letter} kind={x.kind} date={x.date} quote={q.node} selected={selected}
               tilt={TILTS[i % TILTS.length]} onSelect={onPick} />
-            {x.evidence.rejected && (
+            {(sheet || className.includes("filterable")) && <dl className="cv-exhibit-facts">
+              <div><dt>Reference</dt><dd>{x.evidence.ref}</dd></div>
+              {x.iso && <div><dt>Date</dt><dd>{x.iso}</dd></div>}
+              {x.citation?.rating != null && <div><dt>Rating</dt><dd>{x.citation.rating} / 5 ★</dd></div>}
+              {x.evidence.supports.length > 0 && <div><dt>Supports</dt><dd>{[...new Set(x.evidence.supports)].join(" · ")}</dd></div>}
+              {x.evidence.contradicts.length > 0 && <div><dt>Contradicts</dt><dd>{x.evidence.contradicts.join(" · ")}</dd></div>}
+            </dl>}
+            {x.evidence.rejected ? (
               <div className="cv-exhibit-note">
                 Struck by a reviewer{x.evidence.rejected.note ? `: “${x.evidence.rejected.note}”` : ""} — not counted as proof.
               </div>
-            )}
+            ) : x.cited && x.citation && x.citation.claim_spans.length > 0 ? (
+              <div className="cv-exhibit-verified" aria-label="Citation verified">
+                <span className="cv-exhibit-verified__dot" aria-hidden>✓</span> CITATION VERIFIED
+              </div>
+            ) : <div className="cv-exhibit-note">{x.cited ? "Cited in the finding" : "Related evidence"}</div>}
             {selected && <ExhibitActions x={x} inv={inv} onDetails={() => onDetails(x)} onReload={onReload} />}
           </div>
         );
@@ -107,7 +128,7 @@ function ExhibitActions({ x, inv, onDetails, onReload }: {
             Open the source <Icon name="external" size={11} style={{ display: "inline" }} />
           </a>
         )}
-        <button type="button" className="cv-link" onClick={onDetails}>Details</button>
+        <button type="button" className="cv-link" onClick={onDetails}>View full details</button>
         {canStrike && !open && (
           <button type="button" className="cv-link" onClick={() => setOpen(true)}
             title="Strike it from the proof; EchoLens re-checks whether two independent sources still agree">

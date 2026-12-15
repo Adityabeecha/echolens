@@ -1,14 +1,14 @@
 import { useState } from "react";
 import { api } from "../api";
 import { useDialog } from "../hooks";
-import { toast } from "./Toast";
-import { C, R, S, T, mono } from "../theme";
+import { Button } from "../ui";
 import { Icon } from "./Icon";
+import { toast } from "./Toast";
 
-const TIERS: { key: string; name: string; detail: string }[] = [
-  { key: "quick", name: "Quick look", detail: "5 iter · $0.25 · shallow — may only skim a few reviews" },
-  { key: "standard", name: "Standard", detail: "12 iter · $0.75 · gathers evidence across sources (recommended)" },
-  { key: "deep", name: "Deep dive", detail: "30 iter · $2.00 · widest search, strongest corroboration" },
+const TIERS: { key: string; name: string; cap: string; detail: string }[] = [
+  { key: "quick", name: "Quick look", cap: "5 iter · $0.25", detail: "Shallow pass — skims a small sample of recent reviews" },
+  { key: "standard", name: "Standard", cap: "12 iter · $0.75", detail: "Balanced corroboration across sources (recommended)" },
+  { key: "deep", name: "Deep dive", cap: "30 iter · $2.00", detail: "Widest search and strongest cross-source verification" },
 ];
 
 export function NewCaseModal({ onClose, onStarted }: { onClose: () => void; onStarted: (investigationId: number) => void }) {
@@ -16,12 +16,10 @@ export function NewCaseModal({ onClose, onStarted }: { onClose: () => void; onSt
   const [tier, setTier] = useState("standard");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // This dialog had no Escape handler, no dialog role and no focus management
-  // at all: opening it left the keyboard on the page behind it.
   const ref = useDialog(onClose, true, !busy);
 
   const submit = async () => {
-    if (!desc.trim()) return;
+    if (!desc.trim() || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -29,7 +27,6 @@ export function NewCaseModal({ onClose, onStarted }: { onClose: () => void; onSt
       toast.ok(`Problem #${r.investigation_id} opened — EchoLens is looking into it now.`);
       onStarted(r.investigation_id);
     } catch (e) {
-      // surface the reason instead of silently doing nothing
       const msg = String(e).replace("Error: ", "");
       setError(
         /403|401|token|admin|reviewer/i.test(msg)
@@ -42,88 +39,78 @@ export function NewCaseModal({ onClose, onStarted }: { onClose: () => void; onSt
   };
 
   return (
-    <>
-      <div className="el-overlay-scrim" onClick={onClose} aria-hidden="true"
-           style={{ position: "fixed", inset: 0, background: "var(--el-scrim)", zIndex: 30 }} />
+    <div className="inst-scrim" onClick={() => !busy && onClose()}>
       <div
-        className="el-overlay-panel el-new-case-modal"
+        className="el-overlay-panel el-new-case-modal inst-modal"
+        onClick={(e) => e.stopPropagation()}
         ref={ref}
         role="dialog"
         aria-modal="true"
         aria-label="Look into a problem"
-        style={{
-          position: "fixed",
-          top: "50%",
-          left: "50%",
-          transform: "translate(-50%,-50%)",
-          width: 520,
-          // 520px overflowed a 375px phone by 145px. maxWidth was already set
-          // to 92vw below, but `width` wins over it for the BOX unless the
-          // ceiling is also absolute — keep both.
-          maxWidth: "min(520px, 92vw)",
-          background: C.card,
-          border: `1px solid ${C.border3}`,
-          borderRadius: R.overlay,
-          zIndex: 31,
-          padding: S[6],
-          boxShadow: "var(--el-e4)"
-        }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: S[2], marginBottom: S[4] }}>
-          <div style={{ fontSize: T.lg, fontWeight: 600 }}>Look into a problem</div>
-          <button onClick={onClose} aria-label="Close"
-                  className="el-btn el-btn--sm"
-                  style={{ marginLeft: "auto", color: C.muted }}>
-            <Icon name="close" size={15} />
-          </button>
-        </div>
-        <div style={{ fontSize: T.sm, color: C.muted, marginBottom: S[1] }}>What should the investigator look into?</div>
-        <textarea
-          aria-label="What should the investigator look into?"
-          value={desc}
-          onChange={(e) => setDesc(e.target.value)}
-          placeholder="e.g. Users report the share sheet freezing on Samsung devices since last week"
-          style={{ width: "100%", height: 70, background: C.bgRaised, border: `1px solid ${C.border3}`, borderRadius: R.control, color: C.text, fontFamily: "inherit", fontSize: T.base, padding: 10, resize: "vertical" }}
-        />
-        <div style={{ fontSize: T.sm, color: C.muted, margin: "14px 0 6px" }}>Budget</div>
-        <div style={{ display: "flex", flexDirection: "column", gap: S[1] }}>
-          {TIERS.map((t) => (
-            // A radio group, and now actually operable as one. With no role,
-            // tabIndex or key handler a keyboard-only user could reach the
-            // textarea and the submit button but COULD NOT change the budget
-            // tier at all — it was permanently locked to the default.
-            <div
-              key={t.key}
-              role="radio"
-              aria-checked={tier === t.key}
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setTier(t.key); }
-              }}
-              onClick={() => setTier(t.key)}
-              style={{ padding: `${S[2]} ${S[2]}`, border: `1px solid ${tier === t.key ? "var(--el-accent-line)" : C.border3}`, borderRadius: R.control, background: tier === t.key ? "var(--el-accent-bg)" : "transparent" }}
-            >
-              <div style={{ fontSize: T.sm, fontWeight: 500, color: C.text2 }}>{t.name}</div>
-              <div style={{ fontFamily: mono, fontSize: T.micro, color: C.faint, marginTop: 0 }}>{t.detail}</div>
-            </div>
-          ))}
-        </div>
-        {error && (
-          <div style={{ marginTop: S[3], padding: `${S[2]} ${S[3]}`, borderRadius: R.control, background: "var(--el-bad-bg)", border: "1px solid var(--el-bad-line)", color: C.bad, fontSize: T.sm }}>
-            {error}
+        <header className="inst-modal__head">
+          <div>
+            <span className="inst-modal__eyebrow">[ NEW INVESTIGATION // MANUAL TRIGGER ]</span>
+            <h2>Look into a problem</h2>
           </div>
-        )}
-        <button
-          onClick={submit}
-          disabled={!desc.trim() || busy}
-          style={{ marginTop: S[4], width: "100%", padding: `${S[3]} 0`, borderRadius: R.control, border: "none", background: C.accent, color: C.onAccent, fontSize: T.md, fontWeight: 600, cursor: desc.trim() ? "pointer" : "not-allowed", opacity: desc.trim() ? 1 : 0.45 }}
-        >
-          {busy ? "Starting…" : "Start investigation"}
-        </button>
-        <div style={{ fontSize: T.xs, color: C.ghost, marginTop: S[2], textAlign: "center" }}>
-          Runs within your daily and per-case limits.
+          <button type="button" onClick={onClose} disabled={busy} aria-label="Close" className="el-btn el-btn--sm">
+            <Icon name="close" size={14} />
+          </button>
+        </header>
+
+        <div className="inst-modal__body">
+          <label className="inst-field">
+            <span>What should the investigator look into?</span>
+            <textarea
+              aria-label="What should the investigator look into?"
+              value={desc}
+              onChange={(e) => setDesc(e.target.value)}
+              placeholder="e.g. Users report the share sheet freezing on Samsung devices since last week"
+              rows={3}
+            />
+          </label>
+
+          <div className="inst-field">
+            <span>Investigation depth &amp; budget cap</span>
+            <div className="inst-tiers" role="radiogroup" aria-label="Budget">
+              {TIERS.map((t) => {
+                const active = tier === t.key;
+                return (
+                  <div
+                    key={t.key}
+                    className={`inst-tier${active ? " is-active" : ""}`}
+                    role="radio"
+                    aria-checked={active}
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setTier(t.key); }
+                    }}
+                    onClick={() => setTier(t.key)}
+                  >
+                    <div className="inst-tier__top">
+                      <strong>{t.name}</strong>
+                      <span>[ {t.cap} ]</span>
+                    </div>
+                    <p>{t.detail}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {error && <div className="inst-modal__error" role="alert">{error}</div>}
         </div>
+
+        <footer className="inst-modal__foot">
+          <span className="inst-modal__hint">Runs within your daily and per-case limits.</span>
+          <div className="inst-modal__actions">
+            <Button variant="ghost" size="sm" disabled={busy} onClick={onClose}>Cancel</Button>
+            <Button variant="primary" size="sm" disabled={!desc.trim() || busy} loading={busy} onClick={submit}>
+              {busy ? "Starting…" : "Start investigation →"}
+            </Button>
+          </div>
+        </footer>
       </div>
-    </>
+    </div>
   );
 }

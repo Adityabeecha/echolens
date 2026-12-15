@@ -1,116 +1,200 @@
-import { CSSProperties, useEffect, useLayoutEffect, useState } from "react";
-import { C, R, S, T, mono } from "../theme";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { Screen } from "../nav";
 import { Button } from "../ui";
 import { Icon } from "./Icon";
+import { positionTour } from "./tourLayout";
 
-interface Step {
-  /** `data-tour` value of the element this step points at; none = free-floating. */
-  target?: string;
-  title: string;
-  body: string;
-}
-
-const STEPS: Step[] = [
-  { target: "today", title: "Today is home",
-    body: "What needs your call lands here first: findings to review, problems getting worse, fixes to check." },
-  { target: "cases", title: "All problems and spikes",
-    body: "Every problem lives in All problems, along with new spikes EchoLens noticed but hasn't looked into yet, so you can pick what's worth it." },
-  { title: "A problem's finding",
-    body: "Open any finished problem to see its finding: what's broken, how sure EchoLens is, and the reviews and issues behind it. You approve or challenge it there." },
-  { target: "ask", title: "Ask anything",
-    body: "Ask a question in plain words, like \"why are 1-star reviews up this week?\", and get an answer drawn from your own feedback." },
+const STEPS = [
+  {
+    section: "Today", title: "Start with the biggest issue", next: "Problems",
+    body: "Open the top problem to see the reviews behind its estimated rating impact.",
+    short: "This is the problem to review first.",
+    detail: "h2, .today-measures, .el-btn--primary",
+  },
+  {
+    section: "Problems", title: "Compare the evidence", next: "Finding",
+    body: "Look for the same problem here. Its verdict describes the strength of the evidence. Use the filters to compare it with other reports.",
+    short: "Find the same issue and check its verdict.",
+    detail: ".record-body strong, .record-meta, .record-foot",
+  },
+  {
+    section: "Finding", title: "Check the original source", next: "Ask",
+    body: "Select a citation in the finding to read the original evidence. Check what it supports before deciding on a fix.",
+    short: "This exhibit supports a claim in the finding.",
+    detail: ".cf-exhibit__quote, .cf-exhibit__meta, .cv-exhibit-verified",
+  },
+  {
+    section: "Ask", title: "Follow up with a question", next: "",
+    body: "Use Ask from any page to investigate a release, a crash or a feature request. Follow the source links to check the answer.",
+    short: "Open Ask from any page to follow up.",
+    detail: "kbd",
+  },
 ];
 
-const CARD_W = 300;
+interface Props {
+  onClose: () => void;
+  onNavigate: (screen: Screen) => void;
+  onOpenCase: (id: number) => void;
+}
 
-/**
- * Four coach marks after the first product is added.
- *
- * Deliberately not a modal: no scrim, no focus trap, nothing it waits on. The
- * app behind it stays fully usable, Esc or "Skip" ends it, and it never comes
- * back (see tourState.ts). Each mark sits beside the nav item it describes when
- * that item is on screen, and in the corner when it isn't.
- */
-export function FirstRunTour({ onClose }: { onClose: () => void }) {
-  const [i, setI] = useState(0);
-  const [pos, setPos] = useState<CSSProperties>({ right: 20, bottom: 20 });
-  const step = STEPS[i];
-  const last = i === STEPS.length - 1;
+function launcher() {
+  return Array.from(document.querySelectorAll<HTMLElement>('button[aria-label="Guided tour"], button[aria-controls="el-workspace-menu"]'))
+    .filter(node=>node.getBoundingClientRect().width>0 && !node.closest("#el-workspace-menu"))
+    .sort((a,b)=>Number(b.hasAttribute("aria-label") && b.title === "Guided tour") - Number(a.hasAttribute("aria-label") && a.title === "Guided tour"))[0];
+}
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+/** Today is the only authority on the lead case. Never select a different
+ * investigation when the underlying list is loading, filtered or empty. */
+export function FirstRunTour({ onClose, onNavigate, onOpenCase }: Props) {
+  const [index, setIndex] = useState(0);
+  const [caseId, setCaseId] = useState<number | null | undefined>(undefined);
+  const [fallback, setFallback] = useState("");
+  const [compact, setCompact] = useState(false);
+  const [layout, setLayout] = useState<ReturnType<typeof positionTour> | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const step = STEPS[index];
+  const last = index === STEPS.length - 1;
+  const go = useCallback((n: number) => {
+    if (n === index || (caseId === undefined && n !== 0)) return;
+    setLayout(null);
+    setFallback("");
+    setIndex(n);
+  }, [index, caseId]);
 
   useLayoutEffect(() => {
-    const place = () => setPos(positionFor(step.target));
-    place();
-    window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  }, [step.target]);
+    const card = cardRef.current!;
+    const shell = card.closest(".el-shell")!;
+    const opener = document.activeElement;
+    const behind = Array.from(shell.children).filter((el): el is HTMLElement =>
+      el instanceof HTMLElement && !el.contains(card) && !el.inert);
+    behind.forEach(el=>{el.inert=true});
+    return () => {
+      behind.forEach(el=>{el.inert=false});
+      const restore = opener instanceof HTMLElement && opener.isConnected && opener.matches("button") && opener.offsetWidth
+        ? opener : launcher();
+      restore?.focus({preventScroll:true});
+    };
+  }, []);
 
-  // Mark the target so it reads as "this one" — an outline, not a spotlight.
   useEffect(() => {
-    const el = visibleTarget(step.target);
-    el?.classList.add("el-tour-target");
-    return () => el?.classList.remove("el-tour-target");
-  }, [step.target]);
+    if(index === 0) onNavigate("today");
+    if(index === 1 || (index === 2 && !caseId)) onNavigate("cases");
+    if(index === 2 && caseId) onOpenCase(caseId);
+    if(index === 3) onNavigate("ask");
+    cardRef.current?.focus({preventScroll:true});
+    // Changing routes changes the callbacks. Only a new step should navigate.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [index]);
 
-  return (
-    <div role="dialog" aria-modal="false" aria-labelledby="el-tour-title"
-      style={{ position: "fixed", zIndex: 150, width: CARD_W, maxWidth: "calc(100vw - 32px)",
-               padding: `${S[4]} ${S[4]} ${S[3]}`, background: C.card,
-               border: `1px solid ${C.border3}`, borderRadius: R.card,
-               boxShadow: "var(--el-e3)", animation: "elFadeUp .18s ease-out",
-               ...pos }}>
-      <div style={{ display: "flex", alignItems: "center", gap: S[2], marginBottom: S[2] }}>
-        <span style={{ fontFamily: mono, fontSize: T.micro, color: C.accent,
-                       letterSpacing: "var(--el-ls-wide)" }}>
-          {i + 1} OF {STEPS.length}
-        </span>
-        <span style={{ flex: 1 }} />
-        <button onClick={onClose} className="el-btn" aria-label="Skip the tour"
-          style={{ color: C.dim, padding: 2 }}>
-          <Icon name="close" size={13} />
-        </button>
+  useLayoutEffect(() => {
+    const card = cardRef.current!;
+    const main = document.querySelector<HTMLElement>("#main-content")!;
+    let raf = 0;
+    let active: HTMLElement | null = null;
+    let watched: HTMLElement | null = null;
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(sync); };
+    const resize = new ResizeObserver(schedule);
+    const observer = new MutationObserver(schedule);
+    const sync = () => {
+      raf = 0;
+      setCompact(window.innerWidth < 768 || window.innerHeight < 650);
+      let target: HTMLElement | null = null;
+      let note = "";
+      if (index === 0) {
+        const intro = main.querySelector<HTMLElement>('.today-intro[aria-busy="false"]');
+        if (intro) {
+          const id = Number(intro.dataset.focusId) || null;
+          setCaseId(id);
+          target = main.querySelector(".today-focus");
+          if (!id) note = "There is no lead investigation to show. Today will surface a problem when there is enough feedback.";
+        }
+      } else if (index === 1) {
+        target = main.querySelector('.problem-record[data-case-id="'+caseId+'"]');
+        if(!target && main.querySelector('.pr-screen[aria-busy="false"]')) note = caseId
+          ? "This problem has left the active list. You can still inspect its finding in the next step."
+          : "When problems appear, filter them by verdict or source to compare the evidence.";
+      } else if (index === 2) {
+        const screen = main.querySelector('.cv-screen[data-investigation="'+caseId+'"]');
+        target = screen?.querySelector<HTMLElement>(".cv-exhibit-wrap[data-cited]") ?? null;
+        if (!caseId) note = "After the first investigation, open its finding to inspect the evidence.";
+        else if (!target && (screen?.getAttribute("data-citations-ready")==="true" || main.querySelector('[role="alert"]')))
+          note = "No cited exhibit is available for this finding. Review the evidence gaps before acting.";
+      } else {
+        target = document.querySelector('.el-ask-field[data-tour="ask"]');
+      }
+      if (watched !== target) {
+        if(watched) resize.unobserve(watched);
+        watched = target;
+        if(target) resize.observe(target);
+      }
+      const next = positionTour(card,target,step.detail,index===3);
+      if(active!==next.target){
+        active?.removeAttribute("data-tour-target");
+        active=next.target;
+        active?.setAttribute("data-tour-target",String(index+1));
+      }
+      setFallback(note);
+      setLayout(next);
+    };
+    resize.observe(card);
+    resize.observe(main);
+    observer.observe(main,{subtree:true,childList:true,attributes:true,attributeFilter:["aria-busy","data-citations-ready","data-focus-id","data-cited"]});
+    sync();
+    schedule();
+    window.addEventListener("resize", schedule);
+    window.addEventListener("scroll",schedule,true);
+    window.visualViewport?.addEventListener("resize",schedule);
+    return () => {
+      cancelAnimationFrame(raf);
+      resize.disconnect();
+      observer.disconnect();
+      active?.removeAttribute("data-tour-target");
+      window.removeEventListener("resize",schedule);
+      window.removeEventListener("scroll",schedule,true);
+      window.visualViewport?.removeEventListener("resize",schedule);
+    };
+  }, [index,step,caseId]);
+
+  useEffect(() => {
+    const key = (e:KeyboardEvent) => {
+      const card=cardRef.current;
+      if(!card) return;
+      if(e.key==="Escape") onClose();
+      else if(e.key==="ArrowRight" && !last) go(index+1);
+      else if(e.key==="ArrowLeft" && index) go(index-1);
+      else if(e.key==="Tab"){
+        const controls=Array.from(card.querySelectorAll<HTMLElement>('button:not(:disabled)'));
+        const at=controls.indexOf(document.activeElement as HTMLElement);
+        const next=at<0 ? (e.shiftKey?controls.length-1:0) : (at+(e.shiftKey?-1:1)+controls.length)%controls.length;
+        controls[next]?.focus();
+      } else if(!((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    window.addEventListener("keydown",key,true);
+    return ()=>window.removeEventListener("keydown",key,true);
+  },[go,index,last,onClose]);
+
+  const ready = caseId !== undefined;
+  return <div className="tour-layer" data-stage={index+1}>
+    <div className="tour-blocker" aria-hidden />
+    {layout?.spot ? <div className="tour-spotlight" aria-hidden style={layout.spot}/> : <div className="tour-scrim" aria-hidden/>}
+    <div ref={cardRef} className="tour-card" role="dialog" aria-modal="true" aria-labelledby="el-tour-title"
+      aria-describedby="el-tour-copy" tabIndex={-1} style={layout?.position}>
+      <div className="tour-card__head">
+        <span className="tour-card__tag">[ Tour 0{index+1} / 04 · {step.section} ]</span>
+        <button type="button" className="tour-card__close" onClick={onClose} aria-label="Close tour"><Icon name="close" size={14}/></button>
       </div>
-      <div id="el-tour-title" style={{ fontSize: T.md, fontWeight: 600, color: C.text,
-                                        marginBottom: S[1] }}>{step.title}</div>
-      <p style={{ margin: 0, fontSize: T.sm, color: C.text3, lineHeight: "var(--el-lh-normal)" }}>
-        {step.body}
-      </p>
-      <div style={{ display: "flex", alignItems: "center", gap: S[2], marginTop: S[3] }}>
-        <Button variant="quiet" size="sm" onClick={onClose}>Skip tour</Button>
-        <span style={{ flex: 1 }} />
-        {i > 0 && <Button variant="ghost" size="sm" onClick={() => setI(i - 1)}>Back</Button>}
-        <Button variant="primary" size="sm" onClick={() => (last ? onClose() : setI(i + 1))}>
-          {last ? "Done" : "Next"}
-        </Button>
+      <h2 id="el-tour-title" className="tour-card__title">{step.title}</h2>
+      <p className="tour-card__body" id="el-tour-copy" aria-live="polite">{fallback || (compact?step.short:step.body)}</p>
+      <div className="tour-card__dots" aria-label={`Step ${index+1} of 4`}>
+        {STEPS.map((s,n)=><button type="button" key={s.section} aria-current={n===index?"step":undefined}
+          aria-label={`Go to step ${n+1}: ${s.section}`} disabled={!ready&&n!==0} className={n===index?"is-active":""} onClick={()=>go(n)}/>)}
+      </div>
+      <div className="tour-card__actions">
+        <Button variant="ghost" size="sm" onClick={index?()=>go(index-1):onClose}>{index?"← Back":"Skip tour"}</Button>
+        <Button variant="primary" size="sm" disabled={!ready} onClick={last?onClose:()=>go(index+1)}>{last?"Finish tour →":`Next: ${step.next} →`}</Button>
       </div>
     </div>
-  );
-}
-
-/** The marked element that is actually rendered — the sidebar and the mobile
- *  bottom bar both carry the same data-tour value, and one is display:none. */
-function visibleTarget(target?: string): HTMLElement | null {
-  if (!target) return null;
-  const all = Array.from(document.querySelectorAll<HTMLElement>(`[data-tour="${target}"]`));
-  return all.find((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }) ?? null;
-}
-
-function positionFor(target?: string): CSSProperties {
-  const el = visibleTarget(target);
-  const corner: CSSProperties = { right: 20, bottom: 20 };
-  if (!el) return corner;
-  const r = el.getBoundingClientRect();
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  // Room to the right (desktop sidebar): sit beside it, vertically aligned.
-  if (r.right + 12 + CARD_W <= vw - 8) {
-    return { left: r.right + 12, top: Math.max(8, Math.min(r.top - 8, vh - 260)) };
-  }
-  // Otherwise (mobile bottom bar): sit above it, kept inside the viewport.
-  return { left: Math.max(16, Math.min(r.left, vw - CARD_W - 16)), bottom: vh - r.top + 12 };
+  </div>;
 }

@@ -12,7 +12,8 @@ export function isAskShortcut(event: KeyboardEvent, mac = /Mac|iPhone|iPad|iPod/
     event.key.toLowerCase() === "k" && (mac ? event.metaKey : event.ctrlKey) && !editable;
 }
 
-export function AskDrawer({ productId, productName, onClose, onOpenInvestigation, returnFocus }: {
+export function AskDrawer({ productId, productName, onClose, onOpenInvestigation, onFullPage, returnFocus }: {
+  onFullPage: () => void;
   returnFocus?: HTMLElement | null;
   productId: number | null;
   productName: string | null;
@@ -46,19 +47,20 @@ export function AskDrawer({ productId, productName, onClose, onOpenInvestigation
     <>
       <div aria-hidden="true" onClick={onClose}
         style={{ position: "fixed", inset: 0, background: "var(--el-scrim)", zIndex: 60 }} />
-      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby="global-ask-title" tabIndex={-1}
+      <div className="ask-drawer" ref={ref} role="dialog" aria-modal="true" aria-labelledby="global-ask-title" tabIndex={-1}
         style={{ position: "fixed", inset: "0 0 0 auto", width: "min(580px, 100vw)", height: "100dvh",
                  zIndex: 61, background: C.bg, borderLeft: `1px solid ${C.border3}`,
                  boxShadow: "var(--el-e4)", display: "flex", flexDirection: "column",
                  overscrollBehavior: "contain", overflow: "hidden" }}>
         <div style={{ display: "flex", alignItems: "center", gap: S[3], padding: `${S[3]} ${S[5]}`,
                       borderBottom: `1px solid ${C.border}` }}>
-          <h2 id="global-ask-title" style={{ margin: 0, fontSize: T.md, color: C.text }}>Ask</h2>
+          <h2 id="global-ask-title" style={{ margin: 0, fontSize: T.md, color: C.text }}>Ask EchoLens</h2>
           <span style={{ color: C.dim, fontSize: T.sm, flex: 1 }}>{productName ?? "Workspace"}</span>
-          {/* The sidebar's Ask opens this drawer; the full page is still a real
-              route, reachable from here and by its URL. A plain link, so the
-              router handles it like any other navigation. */}
-          <a href={formatRoute({ screen: "ask", productId })} onClick={onClose}
+          <a href={formatRoute({ screen: "ask", productId })} onClick={event => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            onFullPage();
+          }}
             className="el-btn el-btn--quiet el-btn--sm">
             Open full page
           </a>

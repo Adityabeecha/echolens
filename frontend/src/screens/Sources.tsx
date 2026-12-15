@@ -3,7 +3,7 @@ import { api, canReview, isAdmin } from "../api";
 import { count, duration, plural, relativeWhen, when } from "../format";
 import { useAsync, useDialog } from "../hooks";
 import { Button, Centered, ErrorState } from "../ui";
-import { Dropdown, SerifHeadline } from "../components/casefile";
+import { SerifHeadline } from "../components/casefile";
 import { ImportPanel } from "./sources/ImportPanel";
 import { toast } from "../components/Toast";
 import "./settings/ps.css";
@@ -31,10 +31,11 @@ const STATE_WORDS: Record<State, string> = {
  * last read and how much — with "Read now" and "Start over". Tools EchoLens
  * can't read directly are listed honestly, with the file import as the way in.
  */
-export function Sources({ onAddProduct, productName, openImport = false }: {
+export function Sources({ onAddProduct, productName, openImport = false, onConsumeImport }: {
   onAddProduct?: () => void; productName: string | null;
   /** Arrive with the import panel open (the header's "Import CSV"). */
   openImport?: boolean;
+  onConsumeImport?: () => void;
 }) {
   const { data, loading, error, reload } = useAsync(() => api.sources(), []);
   // Check back every few seconds while a new product's first read runs.
@@ -44,7 +45,13 @@ export function Sources({ onAddProduct, productName, openImport = false }: {
     return () => window.clearTimeout(timer);
   }, [data, reload]);
   const [showConnect, setShowConnect] = useState(false);
-  const [showImport, setShowImport] = useState(openImport);
+  const [showImport, setShowImport] = useState(openImport && isAdmin());
+  useEffect(() => {
+    if (openImport) {
+      if (isAdmin()) setShowImport(true);
+      onConsumeImport?.();
+    }
+  }, [openImport, onConsumeImport]);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [resetTarget, setResetTarget] = useState<{ source: string; identifier: string } | null>(null);
@@ -135,17 +142,14 @@ export function Sources({ onAddProduct, productName, openImport = false }: {
   const needLook = states.filter((s) => s === "broken" || s === "late").length;
   // Off sources (can't run on this server) are neither reading nor broken.
   const off = states.filter((s) => s === "off").length;
-  const offNote = off ? `${off} more ${off === 1 ? "is" : "are"} connected but can't be read on this server — the reason is on ${off === 1 ? "its row" : "each row"}.` : "";
-  const live = connected.length - off;
-  // "All 7 sources are reading normally" next to "0 items" read as healthy and
-  // empty; during the first read it is neither yet.
-  const answer = connected.length === 0 ? "Nothing connected yet."
-    : data?.reading_first ? `Reading ${connected.length === 1 ? "your source" : `all ${connected.length} sources`} for the first time…`
-    : needLook === 0 ? `${live === 1 ? "Your source is" : `All ${live} sources are`} reading normally.`
-    : `${needLook} of ${live} ${plural(live, "source")} ${needLook === 1 ? "needs" : "need"} a look.`;
+  const healthy = states.filter(s => s === "healthy").length;
+  const answer = connected.length === 0 ? (admin ? "Connect a source or import feedback to start collecting reviews." : "No sources connected yet. Ask your workspace admin to add one.")
+    : data?.reading_first ? "Reading your sources for the first time…"
+    : healthy === connected.length ? "All connected sources are up to date."
+    : "Review the collection status and last successful read for each source.";
 
   return (
-    <div className="ps-screen">
+    <div className="ps-screen ps-source-screen">
       {resetTarget && admin && (
         <div className="el-overlay-scrim" onClick={() => !busy && setResetTarget(null)}
           style={{ position: "fixed", inset: 0, background: "var(--el-scrim)", zIndex: 60,
@@ -193,28 +197,19 @@ export function Sources({ onAddProduct, productName, openImport = false }: {
             )}
             {onAddProduct && admin && <Button variant="ghost" size="sm" icon="plus" onClick={onAddProduct}>Add a product</Button>}
           </div>
-          <SerifHeadline as="h1" size="page">{answer}</SerifHeadline>
-          {offNote && !data?.reading_first && <p className="ps-note" style={{ marginTop: 8 }}>{offNote}</p>}
+          <SerifHeadline as="h1" size="page">Feedback sources &amp; collection health</SerifHeadline>
+          <p className="ps-note">{answer}</p>
         </header>
+        <div className="ps-display" aria-label="Collection health">
+          <div><strong>{connected.length}</strong>Connected</div>
+          <div><strong>{healthy}</strong>Healthy</div>
+          <div className={needLook+off ? "is-alert":""}><strong>{needLook+off}</strong>Need attention</div>
+        </div>
 
         {msg && <div role="status" aria-live="polite" className="ps-banner">{msg}</div>}
 
-        <section className="ps-section" aria-labelledby="ps-connected">
-          <div className="ps-row" style={{ justifyContent: "space-between" }}>
-            <h2 id="ps-connected" className="ps-h2">Connected</h2>
-            {reviewer && (
-              <div className="ps-row">
-                <Button variant="primary" size="sm" aria-expanded={showConnect} onClick={() => setShowConnect((s) => !s)}>
-                  Connect a source</Button>
-                <Button variant="ghost" size="sm" aria-expanded={showImport} onClick={() => setShowImport((s) => !s)}>
-                  Import a file</Button>
-              </div>
-            )}
-          </div>
-          {showConnect && reviewer && <ConnectForm onDone={() => { setShowConnect(false); reload(); }} />}
-          {showImport && reviewer && (
-            <ImportPanel onCancel={() => setShowImport(false)} onDone={(m) => { setShowImport(false); setMsg(m); reload(); }} />
-          )}
+        <section className="ps-section ps-frame" aria-labelledby="ps-connected">
+          <h2 id="ps-connected" className="ps-h2">01 // Connected sources · {connected.length}</h2>
           {connected.length === 0 ? (
             <div className="ps-panel">
               <p className="ps-note">EchoLens has nothing to read for {data?.product || "this product"} yet. Connect a store
@@ -261,16 +256,24 @@ export function Sources({ onAddProduct, productName, openImport = false }: {
           )}
         </section>
 
-        <section className="ps-section" aria-labelledby="ps-unsupported">
-          <h2 id="ps-unsupported" className="ps-h2">Not supported yet</h2>
-          <p className="ps-note">EchoLens can't read these directly. Export them and import the tickets as a CSV — use
-            “Import a file” above.</p>
-          <div className="ps-unsupported">
-            {(data?.available ?? []).map((a) => (
-              <div key={a}><b>{a}</b>Not supported yet — import tickets as a CSV</div>
-            ))}
+        <section className="ps-section ps-frame" aria-labelledby="ps-unsupported">
+          <h2 id="ps-unsupported" className="ps-h2">02 // Connect or import feedback</h2>
+          {admin ? (
+            <div className="ps-actions">
+              <Button variant="ghost" aria-haspopup="dialog" onClick={() => setShowConnect(true)}>+ Connect a source</Button>
+              <Button variant="primary" aria-haspopup="dialog" onClick={() => setShowImport(true)}>Import CSV or Excel →</Button>
+            </div>
+          ) : <p className="ps-note">Only workspace admins can connect a source or import a file. Ask an admin to add feedback here.</p>}
+          <div className="ps-file-info">
+            <strong>Manual CSV &amp; spreadsheet intake</strong>
+            <p>Export tickets or reviews from {data?.available?.length ? data.available.join(", ") : "other tools"}.
+              Preview the file and match the columns before importing.</p>
           </div>
         </section>
+        {showConnect && admin && <ConnectForm onClose={() => setShowConnect(false)}
+          onDone={() => { setShowConnect(false); setMsg("Source connected. Use Read now to collect feedback."); reload(); }} />}
+        {showImport && admin && <ImportPanel onCancel={() => setShowImport(false)}
+          onDone={m => { setShowImport(false); setMsg(m); reload(); }} />}
       </main>
     </div>
   );
@@ -297,20 +300,21 @@ function SourceActivity({ text, lastPull }: { text: string; lastPull?: string })
     /^\d{4}-\d{2}-\d{2}/.test(part) ? <RelativeDate key={i} iso={part} /> : part)}</>;
 }
 
-function ConnectForm({ onDone }: { onDone: () => void }) {
-  const [source, setSource] = useState("play_store");
+function ConnectForm({ onDone, onClose }: { onDone: () => void; onClose: () => void }) {
+  const [source, setSource] = useState("");
   const [identifier, setIdentifier] = useState("");
   const [product, setProduct] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Served from the collector registry so the form can never offer a source
   // that has no collector behind it.
-  const { data: available } = useAsync(() => api.availableSources(), []);
+  const dialog = useDialog(onClose, true, !busy);
+  const { data: available, error: loadError, loading, reload } = useAsync(() => api.availableSources(), []);
   const options = available?.sources ?? [];
-  const hint = options.find((o) => o.source === source)?.hint ?? "";
+  const choice = options.find(o => o.source === source);
 
   const submit = async () => {
-    if (!identifier.trim()) return;
+    if (!identifier.trim() || !choice || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -324,27 +328,32 @@ function ConnectForm({ onDone }: { onDone: () => void }) {
   };
 
   return (
-    <div className="ps-panel" role="region" aria-label="Connect a source">
-      <div className="ps-row" style={{ alignItems: "flex-end" }}>
-        <label className="ps-field" style={{ flex: "1 1 180px" }}>
-          <span>What to read</span>
-          <Dropdown block label="Source type" value={source} onChange={setSource}
-            options={options.length === 0 ? [{ value: "play_store", label: "Google Play" }]
-              : options.map((o) => ({ value: o.source, label: o.label }))} />
-        </label>
-        <label className="ps-field" style={{ flex: "2 1 240px" }}>
-          <span>Which one</span>
-          <input className="ps-input" value={identifier} onChange={(e) => setIdentifier(e.target.value)} placeholder={hint}
-            aria-label="Source identifier" />
-        </label>
-        <label className="ps-field" style={{ flex: "1 1 180px" }}>
-          <span>Product name (optional)</span>
-          <input className="ps-input" value={product} onChange={(e) => setProduct(e.target.value)} aria-label="Product name (optional)" />
-        </label>
-        <Button variant="primary" loading={busy} disabled={!identifier.trim()} onClick={submit}>Connect</Button>
+    <div className="el-overlay-scrim ps-scrim" onClick={e=>{if (e.target===e.currentTarget && !busy) onClose();}}>
+      <div className="ps-dialog el-overlay-panel" ref={dialog} role="dialog" aria-modal="true" aria-labelledby="connect-title">
+        <header><h2 id="connect-title">Sources // Connect a new source</h2>
+          <Button disabled={busy} aria-label="Close" onClick={onClose}>×</Button></header>
+        <h3>Choose a feedback source to connect</h3>
+        {loading && <p role="status">Reading available sources…</p>}
+        {loadError && <ErrorState title="Couldn't read available sources" onRetry={reload} />}
+        {!loading && !loadError && !options.length && <p>No collectors are available on this server. You can import a file instead.</p>}
+        <div className="ps-options">
+          {options.map(o=><button type="button" key={o.source} disabled={busy} aria-pressed={source===o.source}
+            onClick={()=>{if(o.source!==source){setSource(o.source);setIdentifier("");setError(null);}}}>
+            <strong>{o.label}</strong><span>{o.hint}</span>
+          </button>)}
+        </div>
+        {choice && <div className="ps-map">
+          <label className="ps-field"><span>{choice.label} identifier</span>
+            <input className="ps-input" value={identifier} onChange={e => setIdentifier(e.target.value)}
+              placeholder={choice.hint} disabled={busy} aria-label="Source identifier" /></label>
+          <label className="ps-field"><span>Product name (optional)</span>
+            <input className="ps-input" value={product} onChange={e=>setProduct(e.target.value)} disabled={busy} /></label>
+        </div>}
+        {error && <div role="alert" className="ps-banner">{error}</div>}
+        <footer><Button disabled={busy} onClick={onClose}>Cancel</Button>
+          <Button variant="primary" loading={busy} disabled={!choice || !identifier.trim()} onClick={submit}>Connect source →</Button>
+        </footer>
       </div>
-      {error && <div role="alert" className="ps-banner">{error}</div>}
-      <span className="ps-muted">After connecting, use “Read now” to pull its feedback.</span>
     </div>
   );
 }

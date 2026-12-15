@@ -21,13 +21,12 @@ export function DecisionCard({ decision, impact, severity }: {
     ["What to do", decision.what_to_do],
   ];
   return (
-    <div style={{ marginBottom: S[4], padding: `${S[5]} ${S[5]}`, background: C.card,
-                  border: `1px solid ${C.border3}`, borderRadius: R.card }}>
+    <div className="decision-card">
       <div style={{ display: "flex", alignItems: "center", gap: S[2], marginBottom: S[3] }}>
         <Label style={{ letterSpacing: ".12em", color: C.accent }}>DECISION</Label>
         {severity && (
           <span style={{ fontFamily: mono, fontSize: T.micro, padding: `${S[1]} ${S[2]}`, borderRadius: R.sm,
-                         background: `${sevColor}1f`, border: `1px solid ${sevColor}66`,
+                         background: `color-mix(in srgb, ${sevColor} 12%, transparent)`, border: `1px solid ${sevColor}`,
                          color: sevColor, textTransform: "uppercase" }}>
             {severity.band} severity · {severity.score.toFixed(2)}
           </span>
@@ -35,8 +34,7 @@ export function DecisionCard({ decision, impact, severity }: {
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: S[3] }}>
         {rows.map(([q, a]) => (
-          <div key={q} style={{ display: "grid", gridTemplateColumns: "108px 1fr", gap: S[3],
-                                alignItems: "baseline" }}>
+          <div key={q} className="decision-question">
             <div style={{ fontFamily: mono, fontSize: T.xs, color: C.faint,
                           textTransform: "uppercase", letterSpacing: ".06em" }}>{q}</div>
             <div style={{ fontSize: T.md, color: C.text2, lineHeight: "var(--el-lh-normal)",

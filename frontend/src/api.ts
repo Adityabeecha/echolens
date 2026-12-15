@@ -531,6 +531,8 @@ export interface FixStatus {
   fixed_in_version?: string | null;
   shipped_at?: string | null;
   shipped_note?: string | null;
+  fix_date?: string | null;
+  window_days?: number;
   /** True while no version is set, so the UI can suggest setting one. */
   version_hint?: boolean;
   release?: ReleaseState;
@@ -1130,6 +1132,8 @@ export interface ThemeCandidate {
   trend: "up" | "down" | "flat";
   label_source: "model" | "verbatim" | "phrase";
   first_seen?: string | null;
+  last_seen?: string | null;
+  source_counts?: Record<string, number> | null;
   /** Set when this theme is already queued or investigated. */
   existing: { reason: string; queue_id: number | null; investigation_id: number | null } | null;
   intents?: IntentCounts | null;
@@ -1605,6 +1609,8 @@ export const api = {
   // ── accounts (Phase 3) ──
   requestPasswordReset: (email: string) =>
     post<{ sent: boolean; message: string }>("/auth/password-reset", { email }),
+  passwordResetStatus: (token: string) =>
+    post<{ valid: boolean }>("/auth/password-reset/status", { token }),
   /** Set a password from a reset or invite link; signs in on success. */
   confirmPasswordReset: (token: string, password: string) =>
     post<{ role: string; csrf_token?: string }>("/auth/password-reset/confirm", { token, password }),
@@ -1814,7 +1820,9 @@ export const api = {
       if (!r.ok) {
         let detail = "";
         try { detail = (await r.json())?.detail ?? ""; } catch { /* ignore */ }
-        throw new Error(detail || `This link is not valid (${r.status}).`);
+        const err = new Error(detail || `This link is not valid (${r.status}).`) as Error & { status?: number };
+        err.status = r.status;
+        throw err;
       }
       return r.json();
     }),

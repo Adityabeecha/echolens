@@ -77,14 +77,20 @@ def set_password(user: User, password: str) -> None:
     user.session_version = (user.session_version or 0) + 1
 
 
-def redeem_link(session: Session, token: str, password: str) -> User:
-    """Set the password behind a link. ValueError carries the reason to show."""
+def check_link(session: Session, token: str) -> PasswordReset:
+    """Check an invitation or recovery link without spending it."""
     row = session.scalars(select(PasswordReset).where(
         PasswordReset.token_hash == _digest(token or ""))).first()
     if row is None or row.used_at is not None:
         raise ValueError("This link has already been used or replaced by a newer one. Ask for a new link.")
     if _naive(row.expires_at) < _naive(_now()):
         raise ValueError("This link has expired. Ask for a new one.")
+    return row
+
+
+def redeem_link(session: Session, token: str, password: str) -> User:
+    """Set the password behind a link. Always recheck it at submission."""
+    row = check_link(session, token)
     problem = password_problem(password)
     if problem:
         raise ValueError(problem[0].upper() + problem[1:] + ".")

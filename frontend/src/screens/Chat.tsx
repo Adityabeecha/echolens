@@ -1,13 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
 import {
-  ChatBasis, ChatCitation, ChatNextStep, ChatResponse, ChatStep, ChatToolCall, api, canReview
+  ChatBasis, ChatCitation, ChatNextStep, ChatResponse, ChatStep, ChatToolCall, api, canReview, isGuest
 } from "../api";
-import { C, MEASURE, R, S, T, mono, sans } from "../theme";
-import { Dot, Label, ScreenHeader } from "../ui";
+import { C, R, S, T, mono } from "../theme";
+import { Dot } from "../ui";
 import { Icon } from "../components/Icon";
+
+import { DemoFinding } from "./DemoFinding";
+import "./ask.css";
 
 interface Turn {
   role: "you" | "echolens";
+  time: string;
   text: string;
   citations?: ChatCitation[];
   investigationId?: number;
@@ -23,6 +27,8 @@ interface Turn {
   queued?: boolean;
   launchError?: string;
 }
+
+const localTime = () => new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
 const SUGGESTIONS = [
   "What's our biggest unresolved complaint?",
@@ -43,16 +49,21 @@ export function Chat(props: AskProps) {
   return <AskConversation {...props} showHeader />;
 }
 
-/** Shared by the full Ask screen and the global drawer. */
-export function AskConversation({ onOpenInvestigation, productName, productId, showHeader = false }: AskProps & {
-  showHeader?: boolean;
-}) {
+// Keep the conversation in memory while switching between the drawer, the
+// full page and a cited case. A product switch or sign-out unmounts this scope.
+const AskContext = createContext<ReturnType<typeof useAskThread> | null>(null);
+
+export function AskSession({ productId, children }: { productId?: number | null; children: ReactNode }) {
+  const thread = useAskThread(productId);
+  return <AskContext.Provider value={thread}>{children}</AskContext.Provider>;
+}
+
+function useAskThread(productId?: number | null) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   // Live progress for the in-flight question, from POST /chat/stream.
   const [steps, setSteps] = useState<ChatStep[]>([]);
-  const scrollRef = useRef<HTMLDivElement | null>(null);
   // Chat is keyed on the product, so switching products unmounts it mid-flight.
   // The reply belonged to the OLD product's scope, so applying it after the
   // switch would attribute one product's answer to another.
@@ -68,9 +79,6 @@ export function AskConversation({ onOpenInvestigation, productName, productId, s
     return () => { alive.current = false; };
   }, []);
 
-  const scrollDown = () => requestAnimationFrame(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  });
 
   // Stream first; fall back to the blocking POST /chat when the stream is
   // unavailable (older backend, a proxy that buffers SSE, a network blip). A
@@ -83,7 +91,6 @@ export function AskConversation({ onOpenInvestigation, productName, productId, s
         seen += 1;
         if (!alive.current) return;
         setSteps((prev) => [...prev, s]);
-        scrollDown();
       }, force, productId);
     } catch (e) {
       if (force && seen > 0) throw e;
@@ -96,11 +103,10 @@ export function AskConversation({ onOpenInvestigation, productName, productId, s
     if (!message || busy) return;
     if (!force) {
       setInput("");
-      setTurns((t) => [...t, { role: "you", text: message }]);
+      setTurns((t) => [...t, { role: "you", time: localTime(), text: message }]);
     }
     setBusy(true);
     setSteps([]);
-    scrollDown();
     try {
       const r = await ask(message, force);
       if (!alive.current) return;
@@ -110,7 +116,7 @@ export function AskConversation({ onOpenInvestigation, productName, productId, s
           ? t.map((x, i) => (i === fromTurn ? { ...x, launchedId: launched } : x))
           : t;
         return [...next, {
-          role: "echolens", text: r.text, citations: r.citations,
+          role: "echolens", time: localTime(), text: r.text, citations: r.citations,
           investigationId: launched,
           toolCalls: r.tool_calls, confident: r.confident,
           canInvestigate: r.can_investigate, question: message,
@@ -131,13 +137,12 @@ export function AskConversation({ onOpenInvestigation, productName, productId, s
       const text = /404/.test(raw)
         ? "Chat isn't available on this server yet — the backend is still deploying the latest version. Try again in a minute."
         : "I couldn't reach EchoLens just now. Please try your question again.";
-      setTurns((t) => [...t, { role: "echolens", text, error: true,
+      setTurns((t) => [...t, { role: "echolens", time: localTime(), text, error: true,
                               question: message }]);
     } finally {
       if (!alive.current) return;
       setBusy(false);
       setSteps([]);
-      scrollDown();
     }
   };
 
@@ -160,53 +165,75 @@ export function AskConversation({ onOpenInvestigation, productName, productId, s
     }
   };
 
+
+  return { turns, input, setInput, busy, steps, send, startInvestigation, clear: () => { setTurns([]); setInput(""); } };
+}
+
+type ConversationProps = AskProps & { showHeader?: boolean };
+
+/** The drawer and full page consume the same product-scoped thread. */
+export function AskConversation(props: ConversationProps) {
+  const thread = useContext(AskContext);
+  if (!thread) return <StandaloneConversation {...props} />;
+  return <Conversation {...props} thread={thread} />;
+}
+
+function StandaloneConversation(props: ConversationProps) {
+  const thread = useAskThread(props.productId);
+  return <Conversation {...props} thread={thread} />;
+}
+
+function Conversation({ onOpenInvestigation, productId, productName, showHeader, thread }: ConversationProps & {
+  thread: ReturnType<typeof useAskThread>;
+}) {
+  const { turns, input, setInput, busy, steps, send, startInvestigation, clear } = thread;
+  const inputId = useId();
+  const questions = turns.filter(t => t.role === "you").length;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const log = scrollRef.current;
+    if (!log) return;
+    if (turns.length === 0 && steps.length === 0) {
+      log.scrollTop = 0;
+      return;
+    }
+    log.scrollTop = log.scrollHeight;
+  }, [turns, steps]);
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
-      {showHeader && <ScreenHeader title="Ask" product={productName} subtitle="Answers grounded in your own problems" />}
-
-      <div ref={scrollRef} style={{ flex: 1, overflow: "auto", padding: `${S[5]} ${S[6]}` }}>
-        {turns.length === 0 && (
-          <div style={{ maxWidth: 720 }}>
-            <p style={{ fontSize: T.md, color: C.muted, lineHeight: "var(--el-lh-normal)" }}>
-              Ask about a complaint, a cause, or what to fix next. Every answer says where it came from — a verified
-              case, a raw feedback search, or a signal nobody has investigated yet — and if I haven't looked into
-              something, you can start an investigation from the answer.
-            </p>
-            <Label style={{ margin: "18px 0 10px" }}>TRY</Label>
-            <div style={{ display: "flex", flexDirection: "column", gap: S[2], alignItems: "flex-start" }}>
-              {SUGGESTIONS.map((s) => (
-                <button key={s} onClick={() => send(s)} className="el-btn"
-                  style={{ background: C.card, border: `1px solid ${C.border3}`, borderRadius: R.pill, padding: `${S[2]} ${S[3]}`, color: C.text3, fontSize: T.base, fontFamily: sans }}>
-                  {s}
-                </button>
-              ))}
-            </div>
+    <div className={showHeader ? "ask-page" : "ask-page is-drawer"}>
+      {showHeader && <header className="ask-heading"><h1>Ask EchoLens</h1>
+        <p>Search feedback and investigation findings</p>
+      </header>}
+      <div className="ask-scope">
+        <span>[ {isGuest() && !questions ? "Demo · Example" : `${questions} ${questions === 1 ? "question" : "questions"}`} ]</span>
+        <span>{productName ?? "Workspace"}</span>
+        {turns.length > 0 && <button onClick={clear} disabled={busy}>New chat +</button>}
+      </div>
+      <div ref={scrollRef} className="ask-log" role="log" aria-label="Questions and answers">
+        {turns.length === 0 && isGuest() && productId != null && <DemoFinding productId={productId} onOpen={onOpenInvestigation} />}
+        {turns.length === 0 && <section className="ask-intro">
+          <h2>What would you like to investigate?</h2>
+          <p>Ask about a complaint, a change in ratings or what to fix next. Each answer shows where it came from, including any linked cases.</p>
+          <div className="ask-suggestions">
+            {SUGGESTIONS.map(s => <button key={s} onClick={() => send(s)}>{s}</button>)}
           </div>
-        )}
-
-        <div style={{ display: "flex", flexDirection: "column", gap: S[4], maxWidth: 720 }}>
-          {turns.map((t, i) => (
-            <Bubble key={i} turn={t} onOpenInvestigation={onOpenInvestigation}
-              onInvestigate={(q, slug) => startInvestigation(q, slug, i)} onRetry={(q) => send(q)} busy={busy} />
-          ))}
-          {busy && <Progress steps={steps} />}
+        </section>}
+        {turns.map((t, i) => (
+          <Bubble key={i} turn={t} onOpenInvestigation={onOpenInvestigation}
+            onInvestigate={(q, slug) => startInvestigation(q, slug, i)} onRetry={q => send(q)} busy={busy} />
+        ))}
+        {busy && <Progress steps={steps} />}
+      </div>
+      <form className="ask-compose" onSubmit={e => { e.preventDefault(); void send(); }}>
+        <label htmlFor={inputId} className="ask-compose__label">Ask about a release, crash or feature request</label>
+        <div className="ask-compose__row">
+          <input id={inputId} value={input} onChange={e => setInput(e.target.value)}
+            aria-label="Ask a question about your feedback" placeholder="Type a question…" />
+          <button type="submit" disabled={!input.trim() || busy} className="el-btn el-btn--primary">Send →</button>
         </div>
-      </div>
-
-      <div style={{ flex: "none", borderTop: `1px solid ${C.border}`, padding: `${S[3]} ${S[6]}`, display: "flex", gap: S[2], maxWidth: MEASURE, minWidth: 0 }}>
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && send()}
-          aria-label="Ask a question about your feedback"
-          placeholder="Ask about a complaint, cause, or what to fix next…"
-          style={{ flex: 1, minWidth: 0, background: C.bgRaised, border: `1px solid ${C.border3}`, borderRadius: R.control, color: C.text, fontFamily: sans, fontSize: T.md, padding: `${S[3]} ${S[3]}` }}
-        />
-        <button onClick={() => send()} disabled={!input.trim() || busy} className="el-btn el-btn--primary"
-          style={{ borderRadius: R.control, padding: `0 ${S[5]}`, fontWeight: 600, fontSize: T.md, cursor: input.trim() && !busy ? "pointer" : "not-allowed", opacity: input.trim() && !busy ? 1 : 0.5 }}>
-          Ask
-        </button>
-      </div>
+        <div className="ask-compose__foot">ECHOLENS FORENSIC ENGINE // CITATIONS ENFORCED // PRESS ↵ TO SUBMIT</div>
+      </form>
     </div>
   );
 }
@@ -259,7 +286,7 @@ function BasisBadge({ basis, onOpen }: { basis: ChatBasis; onOpen: (id: number) 
     display: "inline-flex", alignItems: "center", gap: S[1],
     fontFamily: mono, fontSize: T.micro, letterSpacing: ".04em",
     color: tone.color, background: tone.bg, border: `1px solid ${tone.line}`,
-    borderRadius: R.pill, padding: `2px ${S[2]}`,
+    borderRadius: R.control, padding: `2px ${S[2]}`,
   } as const;
   const icon = basis.kind === "investigation" ? "check" : basis.kind === "none" ? "info" : "search";
   if (basis.case_id != null) {
@@ -284,7 +311,7 @@ function InvestigateCard({ step, launchedId, queued, launchError, busy, onStart,
   onOpen: (id: number) => void;
 }) {
   return (
-    <div style={{ marginTop: S[2], maxWidth: 560, padding: `${S[3]} ${S[4]}`, borderRadius: R.card,
+    <div style={{ marginTop: S[2], maxWidth: "100%", padding: `${S[3]} ${S[4]}`, borderRadius: R.card,
                   background: C.card, border: `1px dashed ${C.border4}`,
                   display: "flex", flexDirection: "column", gap: S[2] }}>
       <div style={{ fontSize: T.sm, color: C.text3, lineHeight: "var(--el-lh-normal)" }}>
@@ -325,15 +352,13 @@ function Bubble({ turn, onOpenInvestigation, onInvestigate, onRetry, busy }: {
 }) {
   const you = turn.role === "you";
   return (
-    <div style={{ display: "flex", flexDirection: "column", alignItems: you ? "flex-end" : "flex-start" }}>
-      <div style={{ fontFamily: mono, fontSize: T.micro, letterSpacing: ".1em", color: C.faint, marginBottom: S[1] }}>
-        {you ? "YOU" : "ECHOLENS"}
-      </div>
-      <div style={{ maxWidth: 560, padding: `${S[3]} ${S[4]}`, borderRadius: R.card, background: you ? C.accent : C.card, color: you ? C.onAccent : C.text2, border: you ? "none" : `1px solid ${C.border2}`, fontSize: T.md, lineHeight: "var(--el-lh-normal)" }}>
-        {turn.text}
-      </div>
+    <div className={you ? "ask-message from-user" : "ask-message from-lens"}>
+      <header>{you ? "User" : "EchoLens answer"} · {turn.time}
+        {!you && !!turn.citations?.length && <span> · {turn.citations.length} linked {turn.citations.length===1?"case":"cases"}</span>}
+      </header>
+      <div className="ask-text">{turn.text}</div>
       {!you && turn.basis && (
-        <div style={{ marginTop: S[2], display: "flex", flexDirection: "column", gap: S[1], maxWidth: 560 }}>
+        <div style={{ marginTop: S[2], display: "flex", flexDirection: "column", gap: S[1], maxWidth: "100%" }}>
           <div><BasisBadge basis={turn.basis} onOpen={onOpenInvestigation} /></div>
           {turn.basis.caution && (
             <div style={{ display: "flex", gap: S[1], alignItems: "baseline", fontSize: T.sm,
@@ -351,7 +376,7 @@ function Bubble({ turn, onOpenInvestigation, onInvestigate, onRetry, busy }: {
             <span key={i} title={tc.why || undefined}
               style={{ fontFamily: mono, fontSize: T.micro, color: C.dim,
                        background: C.bgRaised, border: `1px solid ${C.border3}`,
-                       borderRadius: R.pill, padding: `2px ${S[2]}` }}>
+                       borderRadius: R.control, padding: `2px ${S[2]}` }}>
               {tc.name}
             </span>
           ))}

@@ -1,18 +1,18 @@
-/* Approved: design/approved/README.md wins over all earlier visual rules. */
+/* Idea A — shared instrument palette, type and geometry. */
 :root, [data-theme="light"] {
   color-scheme: light;
-  --el-ink:#0B0B0F; --el-paper:#FFFFFF; --el-soft:#F6F6F3;
-  --el-line:#E8E8E3; --el-line-strong:#D4D4CC; --el-muted:#5B5F6B; --el-body:#3A3C44;
-  --el-stamp-red:#C2361F; --el-stamp-red-on-dark:#FF8D7E;
+  --el-ink:#141412; --el-paper:#f0ede6; --el-soft:#faf9f4;
+  --el-line:#b7b4aa; --el-line-strong:#25251f; --el-muted:#585851; --el-body:#262622;
+  --el-stamp-red:#ad3600; --el-stamp-red-on-dark:#ff7230;
   --el-amber:#9A5B00; --el-amber-bg:#FFFBDD;
-  --el-pencil-blue:#2348C9; --el-pencil-on-dark:#9DB1FF;
-  --el-green:#127A45; --el-green-bg:#EEF8F2; --el-green-deep:#0A5C33;
-  --el-highlighter:#FFE96A; --el-highlighter-soft:#FFFBDD; --el-highlight-ink:#0B0B0F;
-  --el-focus:#0B0B0F; --el-focus-text:#FFFFFF; --el-focus-muted:#A1A3AE;
+  --el-pencil-blue:#9c3200; --el-pencil-on-dark:#ff9058;
+  --el-green:#00734a; --el-green-bg:#e3f5eb; --el-green-deep:#005537;
+  --el-highlighter:#ff5811; --el-highlighter-soft:#ffe1ce; --el-highlight-ink:#0B0B0F;
+  --el-orange:#ff5406; --el-orange-hi:#ff712e; --el-focus:#121210; --el-focus-text:#faf8ef; --el-focus-muted:#bcbab1;
   --el-focus-body:#C9CAD3; --el-focus-tile:#17171D; --el-focus-line:#3A3B45;
-  --el-focus-red:#FF8D7E; --el-focus-blue:#9DB1FF;
-  --el-font:'Geist',system-ui,sans-serif; --el-mono:'Geist Mono',monospace;
-  --el-serif:'Newsreader',Georgia,serif; --el-display:var(--el-serif);
+  --el-focus-red:#ff6421; --el-focus-blue:#ff9058;
+  --el-font:'Inter Variable',Arial,sans-serif; --el-mono:'Roboto Mono Variable',Consolas,'Liberation Mono',monospace;
+  --el-serif:var(--el-font); --el-display:var(--el-mono);
   --el-fs-micro:11px; --el-fs-xs:12px; --el-fs-sm:13px; --el-fs-base:15px;
   --el-fs-md:17px; --el-fs-lg:22px; --el-fs-xl:28px; --el-fs-display:60px;
   --el-fs-hero:76px; --el-fs-page:60px; --el-fs-case:50px; --el-fs-card:38px;
@@ -22,23 +22,32 @@
   --el-ls-tight:-0.5px; --el-ls-wide:2px;
   --el-s1:4px; --el-s2:8px; --el-s3:12px; --el-s4:16px; --el-s5:20px;
   --el-s6:24px; --el-s8:32px; --el-s10:40px; --el-s12:48px;
-  --el-r-sm:4px; --el-r-control:12px; --el-r-card:18px; --el-r-overlay:24px;
-  --el-r-pill:999px; --el-r-focus:28px; --el-r-exhibit:14px; --el-r-good:22px;
+  --el-r-sm:2px; --el-r-control:5px; --el-r-card:7px; --el-r-overlay:9px;
+  --el-r-pill:5px; --el-r-focus:16px; --el-r-exhibit:5px; --el-r-good:8px;
   --el-e1:0 1px 2px rgba(0,0,0,.08); --el-e2:0 4px 12px rgba(0,0,0,.08);
   --el-e3:0 12px 32px rgba(0,0,0,.12); --el-e4:0 24px 64px rgba(0,0,0,.18);
   --el-dur-fast:120ms; --el-dur:140ms; --el-dur-slow:140ms; --el-dur-hover:120ms;
   --el-ease:cubic-bezier(.2,.8,.2,1);
-  --el-measure:1200px; --el-public-max:1280px; --el-gutter:32px;
-  --el-sidebar-w:0px; --el-header-h:80px; --el-banner-h:36px;
+  --el-frame:1440px; --el-measure:calc(var(--el-frame) - 2 * var(--el-gutter)); --el-public-max:1280px; --el-gutter:32px;
+  --el-sidebar-w:94px; --el-header-h:84px; --el-banner-h:44px;
   --el-scrim:rgba(11,11,15,.4);
+  --el-edge:#25251f; --el-metal:#dedbd2; --el-inset:#fdfcf9;
+  --el-chassis:var(--el-paper); --el-raised:var(--el-soft); --el-key:#25251f;
+  --el-track-full:#1b1b18; --el-track-free:#d4d1c7;
 }
 [data-theme="dark"] {
   color-scheme:dark;
-  --el-ink:#FFFFFF; --el-paper:#0B0B0F; --el-soft:#17171D;
-  --el-line:#2A2B33; --el-line-strong:#3A3B45; --el-muted:#A1A3AE; --el-body:#C9CAD3;
-  --el-stamp-red:#FF8D7E; --el-amber:#E9B65A; --el-amber-bg:#292219;
-  --el-pencil-blue:#9DB1FF; --el-green:#80D6A4; --el-green-bg:#13291D; --el-green-deep:#B0E4C6;
-  --el-highlighter-soft:#FFFBDD; --el-focus:#17171D;
+  --el-ink:#f7f6f1; --el-paper:#141516; --el-soft:#212326;
+  --el-line:#3f4245; --el-line-strong:#686c70; --el-muted:#b5b8bc; --el-body:#e1e3e4;
+  --el-edge:#818588; --el-metal:#35383c; --el-inset:#111315;
+  --el-chassis:#191b1d; --el-raised:#26292c; --el-key:#090a0b;
+  --el-orange:#ff681f; --el-orange-hi:#ff8649;
+  --el-stamp-red:#ff965f; --el-amber:#ffc570; --el-amber-bg:#372916;
+  --el-pencil-blue:#ffa16e; --el-green:#65e6ad; --el-green-bg:#102e24; --el-green-deep:#aff8d8;
+  --el-highlighter:#ff803f; --el-highlighter-soft:#532c19; --el-highlight-ink:#17120c;
+  --el-focus:#0c0d0f; --el-focus-line:#3b3f42; --el-focus-tile:#17191b;
+  --el-focus-muted:#b7b9ba; --el-focus-body:#dcddde; --el-focus-red:#ff7936;
+  --el-scrim:rgba(0,0,0,.65); --el-track-full:#ea6926; --el-track-free:#3b3d3f;
   --el-e1:0 1px 2px rgba(0,0,0,.2); --el-e2:0 4px 12px rgba(0,0,0,.24);
   --el-e3:0 12px 32px rgba(0,0,0,.32); --el-e4:0 24px 64px rgba(0,0,0,.4);
 }
@@ -2567,9 +2576,8 @@ body { background: var(--el-canvas-warm); }
 @media(prefers-reduced-motion:reduce) {
   *,*::before,*::after { animation:none !important; scroll-behavior:auto !important; transition:none !important; }
 }
-/* Big monitors: the layout is built in px for a 1200px column, which left a
-   2560px screen two-thirds empty with small text. Scale the whole product up
-   instead, so a large screen reads like a large screen. */
-@media (min-width:1800px) { html { zoom:1.15; } }
-@media (min-width:2200px) { html { zoom:1.3; } }
-@media (min-width:2800px) { html { zoom:1.5; } }
+/* Big monitors: expand workspace frame cleanly without CSS zoom, which
+   breaks getBoundingClientRect() vs position:fixed overlay coordinates. */
+@media (min-width:1800px) { :root { --el-frame:1540px; --el-gutter:40px; } }
+@media (min-width:2200px) { :root { --el-frame:1680px; --el-gutter:48px; } }
+@media (min-width:2800px) { :root { --el-frame:1840px; --el-gutter:56px; } }

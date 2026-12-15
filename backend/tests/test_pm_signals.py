@@ -96,6 +96,7 @@ def test_requests_group_by_what_is_asked_for():
     assert set(by_phrase) == {"dark mode", "export pdf"}
     dark = by_phrase["dark mode"]
     assert dark["count"] == 3
+    assert sum(dark["source_counts"].values()) == dark["count"]
     assert dark["statement"] == "Users ask for dark mode"
     assert dark["intents"][FEATURE_REQUEST] == 3
     assert len(dark["verbatims"]) == 3
@@ -193,9 +194,9 @@ def test_rename_merge_mute_apply_after_display():
     p = _product(s)
     themes = [
         {"slug": "theme-p1-sync-fails", "statement": "Sync fails", "count": 4,
-         "verbatims": ["a"], "intents": {"bug": 4}},
+         "verbatims": ["a"], "intents": {"bug": 4}, "source_counts": {"play_store": 4}},
         {"slug": "theme-p1-sync-silent", "statement": "Sync silent", "count": 2,
-         "verbatims": ["b"], "intents": {"bug": 2}},
+         "verbatims": ["b"], "intents": {"bug": 2}, "source_counts": {"play_store": 1, "csv": 1}},
         {"slug": "theme-p1-battery", "statement": "Battery drain", "count": 3,
          "verbatims": ["c"], "intents": {"bug": 3}},
     ]
@@ -207,6 +208,7 @@ def test_rename_merge_mute_apply_after_display():
     assert out[0]["statement"] == "Dropbox sync breaks"
     assert out[0]["count"] == 6 and out[0]["verbatims"] == ["a", "b"]
     assert out[0]["intents"]["bug"] == 6
+    assert out[0]["source_counts"] == {"play_store": 5, "csv": 1}
     with pytest.raises(ValueError):
         set_override(s, p.id, "theme-p1-sync-fails", "merge", into="theme-p1-sync-silent")
     set_override(s, p.id, "theme-p1-battery", "unmute")

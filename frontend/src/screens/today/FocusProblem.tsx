@@ -1,5 +1,7 @@
+import { useState } from "react";
 import { CaseRow, ComplaintTimeline, TodayFocus } from "../../api";
-import { FocusCard, HighlightQuote, ReleaseChart, SerifHeadline, Stamp, StatTile, stampFor } from "../../components/casefile";
+import { stampFor } from "../../components/casefile";
+import { DotChart } from "../../components/charts/DotChart";
 import { Button, Skeleton } from "../../ui";
 import { plainWords } from "./model";
 
@@ -7,37 +9,47 @@ export function FocusProblem({ row, metrics, timeline, loading, onOpen, onTicket
   row: CaseRow; metrics: TodayFocus | null; timeline: ComplaintTimeline | null; loading: boolean;
   onOpen: () => void; onTicket?: () => void;
 }) {
+  const [days, setDays] = useState<14 | 30>(30);
+  const points = timeline?.series.slice(-days) ?? [];
   const verdict = stampFor(row);
   const share = metrics?.one_star_share;
   const release = metrics?.release;
   const drag = metrics?.rating_drag;
   const sources = row.trust?.distinct_sources ?? 0;
-  const sourceLine = verdict === "hunch" ? "needs a second source"
-    : verdict === "reopened" ? "the fix didn't hold"
-    : sources >= 2 ? `${sources} sources agree` : "proof ready for your review";
-  const points = (timeline?.series ?? []).map(p => ({ date:p.date, value:p.one_star }));
-  const pins = release ? [{ version:release.version, date:release.date, kind:"release" as const }] : [];
-  return <FocusCard className="today-focus" aria-label={`First problem: ${plainWords(row.title)}`}
-    stamp={<Stamp variant={verdict} />} aside={<>
-      <StatTile value={drag != null ? `${drag > 0 ? "−" : ""}${drag.toFixed(2)}★` : "—"} tone={drag && verdict !== "hunch" ? "problem" : "neutral"}
-        caption={drag != null ? "estimated loss: last 7 days vs prior 28" : "Rating impact needs more reviews"} />
-      <StatTile value={share?.pct != null ? `${share.pct}%` : "—"}
-        caption={share?.pct != null ? `of ${share.total} one-star reviews in 30 days mention it` : "Too few one-star reviews to compare"} />
-      {release ? <StatTile value={release.days_after === 0 ? "Same day" : `${release.days_after} ${release.days_after === 1 ? "day" : "days"}`}
-        caption={release.days_after === 0 ? "the release and first complaint" : "after the update, the first complaint"} />
-        : <StatTile value={share ? `${share.matching} ${share.matching === 1 ? "review" : "reviews"}` : "—"}
-          caption={share ? `match it out of ${share.total} one-star reviews in 30 days` : "Review counts are not available yet"} />}
-      {timeline ? <ReleaseChart points={points} releases={pins} unit="one-star reviews" ariaLabel="One-star reviews per day, last 30 days"
-        caption={`1★ reviews per day, ${timeline.start} to ${timeline.end}`} />
-        : <div className="today-chart-note" role="status">{loading ? <Skeleton rows={2} height={36} />
-          : <p>Review history is unavailable. Open the proof for the stored reviews.</p>}</div>}
-    </>}>
-    <div className="today-focus__meta">Problem #{row.id} · {sourceLine}</div>
-    <SerifHeadline as="h2" size="card">{plainWords(row.title)}</SerifHeadline>
-    <p>{verdict === "hunch" ? "This is a hunch, with more proof needed. " : ""}
-      {metrics?.quote ? <>One reviewer put it simply: <HighlightQuote>“{metrics.quote.text}”</HighlightQuote></>
-        : "Open the proof to see what the sources say and decide what happens next."}</p>
-    <div className="today-actions"><Button variant="primary" onClick={onOpen}>See the proof</Button>
-      {onTicket && <Button onClick={onTicket}>Send to GitHub</Button>}</div>
-  </FocusCard>;
+  const status = verdict === "hunch" ? "Hunch · needs more evidence"
+    : verdict === "reopened" ? "Reopened · complaints returned"
+    : "Confirmed issue · active";
+  return <article className="today-focus" aria-label={`First problem: ${plainWords(row.title)}`} data-tour="focus" data-case-id={row.id ?? undefined}>
+    <div className="today-focus__meta">
+      <span>{status}</span>
+      {timeline && timeline.series.length > 14 && <div className="today-range" role="group" aria-label="One-star review history">
+        {([14,30] as const).map(d => <button key={d} type="button" onClick={() => setDays(d)} aria-pressed={days === d}
+          aria-label={d + " days of one-star reviews across the product"}>{d}d</button>)}
+      </div>}
+    </div>
+    <h2>{plainWords(row.title)}</h2>
+    {points.length ? <DotChart key={days} unit="1★" label="One-star reviews per day across the product"
+      labels={points.map(p => p.date)} values={points.map(p => p.one_star)} />
+      : <div className="today-chart-note" role="status">{loading ? <Skeleton rows={2} height={36} />
+        : <p>Review history is unavailable. Open the proof for the stored reviews.</p>}</div>}
+    <div className="today-measures">
+      {drag != null && <span title="Estimated rating loss over the last 7 days compared with the prior 28 days">
+        {drag > 0 ? "−" : ""}{drag.toFixed(2)}★ impact</span>}
+      {share?.pct != null && <span title={`${share.matching} of ${share.total} one-star reviews over ${share.days} days`}>{share.pct}% of 1★</span>}
+      {drag == null && share?.pct == null && <span>Rating impact pending</span>}
+    </div>
+    <details className="today-measure-notes">
+      <summary aria-label={"Review details for problem " + row.id + " from " + sources + " sources"}>
+        <span className="today-progress">● Capture → <b>Triage</b> → Fix → Verified</span>
+        <span className="today-sources">{sources > 0 ? sources + (sources === 1 ? " source" : " sources") : "Details"}</span>
+      </summary>
+      {metrics?.quote && <blockquote>“{metrics.quote.text}”</blockquote>}
+      {timeline && <p>Daily one-star reviews for the whole product, {points[0]?.date} to {timeline.end}.</p>}
+      {drag != null && <p>Estimated rating impact compares the last 7 days with the previous 28.</p>}
+      {share && <p>{share.matching} of {share.total} one-star reviews in {share.days} days mention this problem.</p>}
+      {release && <p>First complaint {release.days_after} days after version {release.version}.</p>}
+      {onTicket && <Button onClick={onTicket}>Send to GitHub</Button>}
+    </details>
+    <Button variant="primary" onClick={onOpen}>See proof →</Button>
+  </article>;
 }

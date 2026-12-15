@@ -7,7 +7,7 @@
 import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 
-const BROWSER_ONLY = new Set(["verify-login-overflow.mjs"]);
+const BROWSER_ONLY = new Set(["verify-login-overflow.mjs", "verify-idea-a-e2e.mjs"]);
 
 const verify = readdirSync("scripts")
   .filter((f) => f.startsWith("verify-") && f.endsWith(".mjs") && !BROWSER_ONLY.has(f))

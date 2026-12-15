@@ -1,0 +1,35 @@
+.sample-strip, .sample-signal figcaption, .sample-signal > div:last-child, .sample-metrics,
+.ask-example .from-lens header { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:6px 14px; }
+.sample-strip,.sample-sources cite,.sample-signal,.sample-metrics strong,.sample-actions b {
+  font:550 12px/1.45 var(--el-mono); text-transform:uppercase;
+}
+.sample-strip { padding:12px 16px; background:var(--el-soft); border:var(--rule); border-radius:4px; }
+.sample-strip button { flex:none; }
+.sample-metrics { font:400 14px/1.5 var(--el-mono); width:100%; }
+.sample-metrics strong, .sample-sources b { color:var(--el-stamp-red); }
+.sample-signal { padding:12px 14px; margin:0; background:var(--el-focus); color:var(--el-focus-text); border-radius:4px; min-width:0; }
+.sample-signal figcaption { border-bottom:1px solid var(--el-focus-line); padding-bottom:8px; }
+.sample-signal > div:last-child { font-size:11px; padding-top:6px; color:var(--el-focus-muted); }
+.sample-signal .dot-chart { margin-top:8px; }
+.sample-sources { display:grid; gap:10px; }
+.sample-sources blockquote { margin:0; border:1px solid var(--el-line); border-radius:4px; padding:10px 12px; background:var(--el-soft); }
+.sample-sources p,.sample-actions p { margin:4px 0 0; font:400 14px/1.44 var(--el-font); }
+.sample-reading { display:grid; grid-template-columns:1.3fr 1fr; width:100%; gap:14px; align-items:start; }
+.ask-example .from-lens { gap:14px; }
+.ask-example .from-lens header span:last-child,.sample-actions b { color:var(--el-green); }
+.ask-example h2 { margin:0; font:650 clamp(19px,1.65vw,25px)/1.21 var(--el-font); letter-spacing:-.025em; }
+.guided-example { margin-block:18px; display:grid; gap:20px; overflow-wrap:anywhere; }
+.guided-example h1 { max-width:32ch; margin:8px 0 0; }
+.guided-example section { position:relative; border:var(--rule); padding:18px; background:var(--el-soft); border-radius:6px; display:grid; gap:18px; }
+.guided-example section + section { margin-top:16px; }
+.guided-example section + section::before { content:"↓"; position:absolute; top:-31px; left:50%; font:20px var(--el-mono); }
+.guided-example h2 { margin:-18px -18px 0; padding:12px 18px; border-bottom:var(--rule); font:600 15px var(--el-mono); text-transform:uppercase; }
+.guided-example .sample-sources,.sample-actions { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); gap:14px; }
+.guided-example .sample-sources blockquote { background:var(--el-paper); }
+.guided-example section > button { justify-self:end; }
+.is-drawer .sample-reading { grid-template-columns:1fr; }
+@media (max-width:900px) {
+  .sample-reading { grid-template-columns:1fr; }
+  .sample-sources cite, .sample-metrics strong { font-size:11px; }
+  .sample-signal .dot-chart { height:84px; }
+}

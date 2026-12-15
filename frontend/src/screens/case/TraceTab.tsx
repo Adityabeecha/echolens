@@ -26,9 +26,10 @@ function parseFrac(v: string | undefined): [number, number] {
  * to read.
  */
 export function TraceTab({ inv, onOpenEvidence, onReload }: Props) {
-  const { steps } = useTrace(inv.id);
+  const { steps, error } = useTrace(inv.id);
   const [selHyp, setSelHyp] = useState<string | null>(null);
-  const [follow, setFollow] = useState(true);
+  const [follow, setFollow] = useState(inv.status === "running");
+  const [panel, setPanel] = useState<"steps" | "causes" | "budget">("steps");
   const traceRef = useRef<HTMLDivElement | null>(null);
   const [replayIdx, setReplayIdx] = useState<number | null>(null);
   const [speed, setSpeed] = useState(1);
@@ -36,7 +37,7 @@ export function TraceTab({ inv, onOpenEvidence, onReload }: Props) {
 
   useEffect(() => {
     if (follow && traceRef.current) traceRef.current.scrollTop = traceRef.current.scrollHeight;
-  }, [steps, follow, replayIdx]);
+  }, [steps, follow, replayIdx, panel]);
 
   // replay clock: advance one step at 850ms / speed while playing
   useEffect(() => {
@@ -62,16 +63,18 @@ export function TraceTab({ inv, onOpenEvidence, onReload }: Props) {
   };
 
   return (
-    <div style={{ flex: 1, minWidth: 0, display: "grid",
-                  gridTemplateColumns: "minmax(200px,296px) minmax(320px,1fr) minmax(180px,252px)",
-                  overflowX: "auto" }}>
-      {/* left: hypotheses */}
-      <div style={{ borderRight: `1px solid ${C.border}`, overflow: "auto", padding: 16 }}>
+    <div className="trace-workspace" data-panel={panel}>
+      <div className="trace-picker" role="group" aria-label="Trace view">
+        <button type="button" aria-pressed={panel === "steps"} onClick={() => setPanel("steps")}>Steps · {steps.length}</button>
+        <button type="button" aria-pressed={panel === "causes"} onClick={() => setPanel("causes")}>Causes · {inv.hypotheses.length}</button>
+        <button type="button" aria-pressed={panel === "budget"} onClick={() => setPanel("budget")}>Budget</button>
+      </div>
+      <div className="trace-causes">
         <Label style={{ marginBottom: S[3] }}>HYPOTHESES · {inv.hypotheses.length}</Label>
         <div style={{ display: "flex", flexDirection: "column", gap: S[2] }}>
           {inv.hypotheses.map((h) => (
             <HypothesisCard key={h.id} h={h} selected={selHyp === h.id}
-              onPick={() => setSelHyp((s) => (s === h.id ? null : h.id))} />
+              onPick={() => { setSelHyp((s) => (s === h.id ? null : h.id)); setPanel("steps"); }} />
           ))}
           {inv.hypotheses.length === 0 && (
             <div style={{ fontSize: T.sm, color: C.dim, lineHeight: "var(--el-lh-normal)" }}>
@@ -82,16 +85,9 @@ export function TraceTab({ inv, onOpenEvidence, onReload }: Props) {
       </div>
 
       {/* centre: reasoning trace */}
-      <div ref={traceRef} style={{ overflow: "auto", padding: `${S[4]} ${S[6]}`, background: C.bg }}>
-        <div style={{ display: "flex", alignItems: "center", gap: S[1], marginBottom: S[3],
-                      maxWidth: 640 }}>
-          <Label>REASONING TRACE</Label>
-          <div style={{ flex: 1 }} />
-          {/* Real <button>s, not <div onClick>. These carried .el-btn for the
-              styling but none of the semantics: no role, no tabIndex, no key
-              handler — so the whole replay transport was unreachable by
-              keyboard and got no focus ring, because the focus rule matches
-              button/a/[role=button]/[tabindex] and a bare div matches none. */}
+      <div className="trace-stream">
+        <div className="trace-transport">
+          <strong>{running ? "Live" : "Step-by-step"} trace · {shownSteps.length}</strong>
           {canReplay && replayIdx === null && (
             <button onClick={() => { setReplayIdx(0); setPlaying(true); setFollow(true); }}
               className="el-btn" style={replayBtn(false)}>
@@ -100,7 +96,7 @@ export function TraceTab({ inv, onOpenEvidence, onReload }: Props) {
           )}
           {replayIdx !== null && (
             <>
-              <button onClick={() => setPlaying((p) => !p)} className="el-btn"
+              <button onClick={() => { if (replayIdx >= steps.length) { setReplayIdx(0); setPlaying(true); } else setPlaying(p => !p); }} className="el-btn"
                 aria-label={playing ? "Pause replay" : "Resume replay"}
                 style={replayBtn(true)}>
                 <Icon name={playing ? "pause" : "play"} size={11} /> {replayIdx}/{steps.length}
@@ -110,7 +106,7 @@ export function TraceTab({ inv, onOpenEvidence, onReload }: Props) {
                   aria-pressed={speed === sp} aria-label={`Replay at ${sp}× speed`}
                   style={replayBtn(speed === sp)}>{sp}×</button>
               ))}
-              <button onClick={() => { setReplayIdx(null); setPlaying(false); }} className="el-btn"
+              <button onClick={() => { setReplayIdx(null); setPlaying(false); setFollow(false); }} className="el-btn"
                 style={replayBtn(false)} aria-label="Exit replay"><Icon name="close" size={11} /></button>
             </>
           )}
@@ -124,15 +120,10 @@ export function TraceTab({ inv, onOpenEvidence, onReload }: Props) {
           )}
         </div>
 
-        {selHyp && (
-          <div style={{ maxWidth: 640, marginBottom: S[3], padding: `${S[2]} ${S[3]}`,
-                        border: `1px solid ${C.accentLine}`, background: C.accentBg,
-                        borderRadius: R.control, fontFamily: mono, fontSize: T.micro, color: C.accent }}>
-            Highlighting steps for {selHyp} — click the hypothesis again to clear
-          </div>
-        )}
-
-        <div style={{ display: "flex", flexDirection: "column", maxWidth: 640 }}>
+        {selHyp && <button type="button" className="trace-highlight" onClick={() => setSelHyp(null)}>
+          Highlighting {selHyp} · Clear selection ×</button>}
+        {error && <p className="trace-error" role="alert">{String(error)}</p>}
+        <div className="trace-scroll" ref={traceRef} role="region" aria-label="Investigation timeline" tabIndex={0}>
           {shownSteps.map((s, i) => (
             <TraceRow key={s.seq} step={s} last={i === shownSteps.length - 1} selHyp={selHyp}
                       onOpenEvidence={onOpenEvidence} evidence={inv.evidence} />
@@ -146,8 +137,7 @@ export function TraceTab({ inv, onOpenEvidence, onReload }: Props) {
       </div>
 
       {/* right: budget + controls */}
-      <div style={{ borderLeft: `1px solid ${C.border}`, overflow: "auto", padding: 16,
-                    display: "flex", flexDirection: "column", gap: S[4] }}>
+      <div className="trace-budget">
         <div>
           <Label style={{ marginBottom: S[2] }}>BUDGET</Label>
           <div style={{ display: "flex", flexDirection: "column", gap: S[3] }}>
@@ -175,14 +165,15 @@ export function TraceTab({ inv, onOpenEvidence, onReload }: Props) {
         <div>
           <Label style={{ marginBottom: S[2] }}>SOURCES TOUCHED</Label>
           <div style={{ display: "flex", flexDirection: "column", gap: S[2], fontSize: T.sm }}>
-            {["play_store", "github", "release_notes"].map((src) => {
+            {sourcesTouched.size === 0 && <span>No sources recorded.</span>}
+            {Array.from(sourcesTouched.keys()).map((src) => {
               const n = sourcesTouched.get(src) ?? 0;
               return (
                 <div key={src} style={{ display: "flex", justifyContent: "space-between",
                                         color: n ? C.text3 : C.ghost }}>
                   <span>{sourceLabel(src)}</span>
                   <span style={{ fontFamily: mono, color: n ? C.good : C.ghost }}>
-                    {n ? `${n} ev` : "—"}
+                    {n} {n === 1 ? "item" : "items"}
                   </span>
                 </div>
               );
@@ -269,11 +260,11 @@ function HypothesisCard({ h, selected, onPick }: {
       aria-pressed={selected}
       style={{ padding: `${S[3]} ${S[3]}`, background: C.card,
                border: `1px solid ${selected ? C.accent : h.status === "active" ? C.accentLine : C.border2}`,
-               borderRadius: R.control, opacity: selected || h.status !== "rejected" ? 1 : 0.62 }}>
+               borderRadius: R.control, opacity: selected || h.status !== "rejected" ? 1 : 0.85 }}>
       <div style={{ display: "flex", alignItems: "center", gap: S[2], marginBottom: S[2] }}>
         <span style={{ fontFamily: mono, fontSize: T.xs, color }}>{h.id}</span>
         <span style={{ fontFamily: mono, fontSize: T.micro, letterSpacing: ".06em", padding: `0 ${S[1]}`,
-                       borderRadius: R.sm, background: `${color}1f`, color }}>
+                       borderRadius: R.sm, background: `color-mix(in srgb, ${color} 12%, transparent)`, color }}>
           {h.status.toUpperCase()}
         </span>
       </div>
@@ -291,6 +282,11 @@ function HypothesisCard({ h, selected, onPick }: {
   );
 }
 
+const STEP_NAMES: Record<string,string> = {
+  THINK:"Analysis", TOOL:"Source lookup", EVID:"Evidence", UPDT:"Confidence update", SPEC:"Specialist",
+  REFUTE:"Disproof check", CHECK:"Progress check", FAIL:"Failed lookup",
+};
+
 export function TraceRow({ step, last, selHyp, onOpenEvidence, evidence }: {
   step: TraceStep;
   last: boolean;
@@ -307,20 +303,16 @@ export function TraceRow({ step, last, selHyp, onOpenEvidence, evidence }: {
   const dim = !selHyp ? 1 : stepHyp === selHyp ? 1 : stepHyp ? 0.3 : 0.55;
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "52px 1fr", columnGap: S[3], opacity: dim,
-                  transition: "opacity .25s" }}>
-      <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
-        <div style={{ fontFamily: mono, fontSize: T.micro, letterSpacing: ".05em", padding: `${S[1]} 0`,
-                      width: 44, textAlign: "center", borderRadius: R.sm, border: `1px solid ${color}`,
-                      color, background: C.bgRaised, flex: "none" }}>
-          {step.kind}
-        </div>
+    <div className="trace-event" style={{opacity:dim}}>
+      <div className="trace-line">
+        <div className="trace-marker" style={{color}}>{String(step.seq).padStart(2,"0")}</div>
         <div style={{ width: 1, flex: 1, background: last ? "transparent" : C.border2,
                       minHeight: 14 }} />
       </div>
       <div style={{ paddingBottom: 16, minWidth: 0 }}>
-        <div style={{ padding: `${S[3]} ${S[3]}`, background: C.card, border: `1px solid ${C.border2}`,
-                      borderRadius: R.control }}>
+        <div className="trace-packet">
+          <div className="trace-event-title"><span>{STEP_NAMES[step.kind] ?? step.kind}</span>
+            {step.ms > 0 && <span>{step.ms} ms</span>}</div>
           {step.kind === "THINK" && (
             <div style={{ fontSize: T.base, lineHeight: "var(--el-lh-normal)", color: C.text3 }}>{dedupeEvidenceIds(c.text)}</div>
           )}
@@ -345,7 +337,7 @@ export function TraceRow({ step, last, selHyp, onOpenEvidence, evidence }: {
                   supports {Array.from(new Set(c.supports ?? [])).join(", ")}
                 </span>
               </div>
-              <button className="el-btn"
+              <button className="el-btn trace-quote" disabled={!evidence.some(x => x.id === c.id)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
@@ -405,7 +397,7 @@ export function TraceRow({ step, last, selHyp, onOpenEvidence, evidence }: {
                 </span>
                 <span style={{ fontFamily: mono, fontSize: T.micro, padding: `0 ${S[2]}`, borderRadius: R.sm,
                                marginLeft: "auto",
-                               background: c.contradicted ? `${C.bad}1f` : `${C.good}1f`,
+                               background: c.contradicted ? C.badBg : C.goodBg,
                                color: c.contradicted ? C.bad : C.good }}>
                   {c.contradicted ? "counter-evidence found" : "hypothesis survived"}
                 </span>

@@ -466,15 +466,24 @@ def refresh_summaries(session: Session, products: list[Product], now: datetime |
         keys = [_summary_key(p.id) for p in products]
         existing = {s.key: s for s in session.scalars(select(Setting).where(Setting.key.in_(keys)))}
     out = {}
+    missing = []
     for p in products:
         stored = {"row": product_snapshot(session, p, now, board[p.id]),
                   "computed_at": now.isoformat(), "fingerprint": fingerprints.get(p.id, [])}
         row = existing.get(_summary_key(p.id))
         if row is None:
-            session.add(Setting(key=_summary_key(p.id), value=stored))
+            missing.append({"key": _summary_key(p.id), "value": stored})
         else:
             row.value = stored
         out[p.id] = stored
+    if missing:
+        # The header and dashboard can read a cold portfolio concurrently.
+        # Let the first writer populate the cache without failing the other GET.
+        if session.get_bind().dialect.name == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert
+        else:
+            from sqlalchemy.dialects.sqlite import insert
+        session.execute(insert(Setting).on_conflict_do_nothing(index_elements=["key"]), missing)
     session.flush()
     return out
 

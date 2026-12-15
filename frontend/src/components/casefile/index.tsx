@@ -1,4 +1,4 @@
-import { ComponentProps, CSSProperties, HTMLAttributes, ReactNode, useId } from "react";
+import { ComponentProps, CSSProperties, HTMLAttributes, ReactNode, useEffect, useId } from "react";
 import { TimelineChart } from "../charts/TimelineChart";
 import { StampVariant } from "./stampFor";
 import "./casefile.css";
@@ -13,13 +13,13 @@ const VERDICT: Record<StampVariant, string> = {
 };
 
 /** Mount once per verdict; press-in motion never repeats on ordinary renders. */
-export function Stamp({ variant, rotation = -6, compact = false, title }: {
-  variant: StampVariant; rotation?: number; compact?: boolean; title?: string;
+export function Stamp({ variant, rotation = -6, compact = false, title, detail }: {
+  variant: StampVariant; rotation?: number; compact?: boolean; title?: string; detail?: string;
 }) {
   if (variant === "live") return <LiveDot label="LIVE" />;
   return <span className={`cf-stamp cf-stamp--${variant}${compact ? " is-compact" : ""}`}
     style={{ "--stamp-rotation": `${rotation}deg` } as CSSProperties} title={title}>
-    {VERDICT[variant]}
+    {detail ? `${VERDICT[variant]} · ${detail}` : VERDICT[variant]}
   </span>;
 }
 
@@ -66,7 +66,7 @@ export interface ExhibitProps {
 }
 export function Exhibit({ letter, kind, date, quote, selected = false, tilt = -0.5, onSelect }: ExhibitProps) {
   return <button type="button" className={`cf-exhibit${selected ? " is-selected" : ""}`}
-    style={{ "--exhibit-tilt": `${tilt}deg` } as CSSProperties} aria-pressed={selected}
+    style={{ "--exhibit-tilt": `${tilt}deg` } as CSSProperties} aria-pressed={selected} data-initial-focus={selected || undefined}
     aria-label={`Exhibit ${letter}: ${kind}, ${date}`} onClick={() => onSelect(letter)}>
     <span className="cf-exhibit__letter">{letter}</span><span className="cf-exhibit__body">
       <span className="cf-exhibit__meta">{kind} · {date}</span>
@@ -119,6 +119,27 @@ export function PillTabs<T extends string>({ tabs, value, onChange, label, panel
   tabs: PillTab<T>[]; value: T; onChange: (value: T) => void; label: string; panelId?: string;
 }) {
   const uid = useId();
+  // A deep link, browser Back or a narrower window can put the active tab
+  // beyond the right edge. Scroll only the tab strip, never the whole page.
+  useEffect(() => {
+    const target = document.getElementById(uid + "-" + value);
+    const strip = target?.parentElement;
+    if (!strip || !target) return;
+    const reveal = () => {
+      if (strip.scrollWidth <= strip.clientWidth) return;
+      const rect = target.getBoundingClientRect();
+      const bounds = strip.getBoundingClientRect();
+      if (rect.left < bounds.left || rect.right > bounds.right) {
+        strip.scrollLeft += rect.left - bounds.left - (strip.clientWidth - rect.width) / 2;
+      }
+    };
+    reveal();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip);
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [uid, value]);
   return <div className="cf-tabs" role="tablist" aria-label={label}>{tabs.map((tab) =>
     <button type="button" role="tab" key={tab.id} id={`${uid}-${tab.id}`} disabled={tab.disabled}
       aria-selected={value === tab.id} aria-controls={panelId} tabIndex={value === tab.id ? 0 : -1}

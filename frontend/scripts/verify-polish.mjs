@@ -8,6 +8,8 @@ import ts from "typescript";
 function harness(file, stubs = {}) {
   const slots = []; let cursor = 0;
   const react = {
+    lazy(load) { return { load }; },
+    createContext(value) { return { value }; }, useContext(context) { return context.value; },
     useState(initial) { const i = cursor++; if (!(i in slots)) slots[i] = initial;
       return [slots[i], x => { slots[i] = typeof x === "function" ? x(slots[i]) : x; }]; },
     useEffect() {}, useRef(x) { return { current: x }; }, useMemo(fn) { return fn(); },
@@ -35,7 +37,8 @@ function harness(file, stubs = {}) {
       if (!child) throw new Error(`Unexpected import ${name}`);
       return load(child);
     };
-    const code = ts.transpileModule(readFileSync(url, "utf8"), { compilerOptions: {
+    const source = readFileSync(url, "utf8").replaceAll("import.meta.env.VITE_API_BASE", "undefined");
+    const code = ts.transpileModule(source, { compilerOptions: {
       module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022,
     } }).outputText;
     vm.runInNewContext(code, { exports, require, setTimeout, clearTimeout,
@@ -81,7 +84,7 @@ function casesFixture(quotes = 1) {
   } };
   const h = harness("../src/screens/Cases.tsx", {
     "../api": { api: { cases: () => "cases", sources: () => "sources", feedCandidates: () => "candidates",
-      savedViews: () => "views" }, canReview: () => false },
+      savedViews: () => "views" }, canReview: () => false, isGuest: () => false },
     "../hooks": { useAsync: (fn) => ({ data: reads[fn()] }) },
   });
   return h.render(m => m.Cases({ productName: "Polish", params: { signals: "1" }, setParams() {} }));
@@ -123,12 +126,13 @@ test("Found by is readable and preserves the raw tool call", () => {
 
 test("Ask queues the named incident through the Cases API", async () => {
   const queued = [], forced = [];
-  const h = harness("../src/screens/Chat.tsx", { "../api": { canReview: () => true, api: {
+  const apiStub = { canReview: () => true, isGuest: () => false, api: {
     chatStream: async (q, cb, force) => { forced.push(force); return { type: "answer", text: "The strongest is battery drain",
       basis: { kind: "signals", label: "Waiting", caution: "Uninvestigated" },
       next_step: { kind: "investigate", question: "Battery drain", slug: "battery", allowed: true } }; },
     queueThemes: async (...args) => { queued.push(args); return { queued: [{ queue_id: 8 }], already: [] }; },
-  } } });
+  } };
+  const h = harness("../src/screens/Chat.tsx", { "../api": apiStub, "./api": apiStub });
   const render = () => h.render(m => m.Chat({ productName: "Polish", onOpenInvestigation() {} }));
   let tree = render();
   await find(tree, n => n.type === "button" && text(n).includes("biggest unresolved"))[0].props.onClick();
@@ -140,10 +144,11 @@ test("Ask queues the named incident through the Cases API", async () => {
 });
 
 test("Ask respects an explicit absence of an investigation target", async () => {
-  const h = harness("../src/screens/Chat.tsx", { "../api": { canReview: () => true, api: {
+  const apiStub = { canReview: () => true, isGuest: () => false, api: {
     chatStream: async () => ({ type: "answer", text: "No waiting incidents", can_investigate: true,
       next_step: null }),
-  } } });
+  } };
+  const h = harness("../src/screens/Chat.tsx", { "../api": apiStub, "./api": apiStub });
   const render = () => h.render(m => m.Chat({ productName: "Polish", onOpenInvestigation() {} }));
   await find(render(), n => n.type === "button" && text(n).includes("biggest unresolved"))[0].props.onClick();
   assert.ok(!text(render()).includes("Investigate again anyway"));
@@ -151,12 +156,13 @@ test("Ask respects an explicit absence of an investigation target", async () => 
 
 test("Ask still investigates literal topic questions without a signal target", async () => {
   const calls = [];
-  const h = harness("../src/screens/Chat.tsx", { "../api": { canReview: () => true, api: {
+  const apiStub = { canReview: () => true, isGuest: () => false, api: {
     chatStream: async (q, cb, force) => { calls.push([q, force]); return force
       ? { type: "investigation", text: "Opening", investigation_id: 9 }
       : { type: "answer", text: "No findings", next_step: {
           kind: "investigate", question: "Tell me about battery drain", allowed: true } }; },
-  } } });
+  } };
+  const h = harness("../src/screens/Chat.tsx", { "../api": apiStub, "./api": apiStub });
   const render = () => h.render(m => m.Chat({ productName: "Polish", onOpenInvestigation() {} }));
   await find(render(), n => n.type === "button" && text(n) === "Tell me about battery drain")[0].props.onClick();
   await find(render(), n => n.type === "button" && text(n).trim() === "Start investigation")[0].props.onClick();

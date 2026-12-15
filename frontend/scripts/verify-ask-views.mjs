@@ -8,6 +8,8 @@ function harness(file, stubs = {}, globals = {}) {
   const state = [], effects = [], cache = new Map(); let cursor = 0;
   const jsx = (type, props) => ({ type, props: props ?? {} });
   const react = {
+    lazy(load) { return { load }; },
+    createContext(value) { return { value }; }, useContext(context) { return context.value; },
     useState(initial) { const i = cursor++; if (!(i in state)) state[i] = typeof initial === "function" ? initial() : initial;
       return [state[i], x => { state[i] = typeof x === "function" ? x(state[i]) : x; }]; },
     useRef(initial) { const i = cursor++; return state[i] ??= { current: initial }; },
@@ -189,7 +191,7 @@ function viewsFixture(params = { sev: "high", q: "old", intent: "bug" }) {
       api: { createSavedView: async (...args) => calls.push(["create", ...args]),
         updateSavedView: async (...args) => calls.push(["update", ...args]),
         deleteSavedView: async (...args) => calls.push(["delete", ...args]) } },
-    "../hooks": { useAsync: () => ({ data: { views: [saved] }, reload() {} }) },
+    "../hooks": { useAsync: () => ({ data: { views: [saved] }, reload() {} }), useDialog: () => ({ current: null }) },
   });
   const render = () => h.render(m => m.SavedViewsBar({ productId: 2, params, onApply: p => applied.push(p) }));
   const button = label => nodes(render()).find(n => n.type === "button" && (n.props["aria-label"] === label || text(n).trim() === label));
@@ -203,6 +205,7 @@ test("applying a saved view replaces all six filters and excludes unrelated URL 
 test("Save view captures current filters and rename keeps the saved filters", async () => {
   const h = viewsFixture({ sev: "high", q: "live search", signals: "1" });
   h.button("Save view").props.onClick();
+  assert.ok(nodes(h.render()).some(n => n.props.role === "dialog" && n.props["aria-label"] === "Save filtered view"));
   const input = () => nodes(h.render()).find(n => n.type === "input" && n.props["aria-label"] === "View name");
   input().props.onChange({ target: { value: "New view" } });
   await nodes(h.render()).find(n => n.type === "form").props.onSubmit({ preventDefault() {} });
@@ -216,10 +219,14 @@ test("Save view captures current filters and rename keeps the saved filters", as
 
 test("shared Ask falls back from streaming and retains explicit product scope", async () => {
   const calls = [];
-  const h = harness("../src/screens/Chat.tsx", { "../api": { canReview: () => false, api: {
+  const apiStub = { canReview: () => false, isGuest: () => false, api: {
     chatStream: async (...args) => { calls.push(["stream", args[3]]); throw Error("stream unavailable"); },
     chat: async (...args) => { calls.push(["chat", args[2]]); return { type: "answer", text: "Fallback answer" }; },
-  } } });
+  } };
+  const h = harness("../src/screens/Chat.tsx", {
+    "../api": apiStub,
+    "./api": apiStub,
+  });
   const render = () => h.render(m => m.AskConversation({ productId: 2, productName: "Lumo", onOpenInvestigation() {} }));
   await nodes(render()).find(n => n.type === "button" && text(n).includes("biggest unresolved")).props.onClick();
   assert.deepEqual(calls, [["stream", 2], ["chat", 2]]);

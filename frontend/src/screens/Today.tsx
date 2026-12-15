@@ -73,8 +73,9 @@ export function Today({ productName, onOpenCase, onGoCases, onGoSources, onGoPla
   const requestRows = [...(requests.data?.proposed ?? []), ...(requests.data?.deferred ?? [])]
     .filter((r): r is RequestPlanItem => r.kind === "request");
   const fixes = overview.data?.confirmed_fixes ?? [];
-  const also = problems.slice(1, 5);
+  const also = problems.slice(1, 3);
   const extra = problems.length - 1 - also.length;
+  const otherCount = also.length + Math.min(1, requestRows.length) + running.length;
   const date = new Date();
   const greeting = date.getHours() < 12 ? "Good morning" : date.getHours() < 18 ? "Good afternoon" : "Good evening";
 
@@ -114,25 +115,27 @@ export function Today({ productName, onOpenCase, onGoCases, onGoSources, onGoPla
   const retry = () => { cases.reload(); overview.reload(); portfolio.reload(); fixwatch.reload(); };
 
   return <div className="today-v2"><ScreenBody style={{ padding:"36px var(--el-gutter) 64px" }}>
-    <div className="today-v2__content">
-      <div className="today-intro" aria-busy={loading}>
-        <div className="today-greeting">{greeting} · {product} · {date.toLocaleDateString(undefined, { weekday:"long", month:"long", day:"numeric" })} · health{" "}
-          {me?.has_data ? <><strong>{Math.round(me.health)}</strong>/100</> : loading ? "…" : "not measured yet"}
-          {readingFirst ? " (measured after the first read)" : ""}
-          <span title="Health is higher when fewer problems and review spikes need attention."> · higher is healthier</span></div>
+    <div className={focus && !loading && !cases.error ? "today-v2__content has-focus" : "today-v2__content"}>
+      <div className="today-intro" aria-busy={loading} data-focus-id={!loading && !cases.error ? focus?.id : undefined}>
+        {!guest && !canReview() && <div className="today-readonly">Viewer role · Read-only inspection · Contact an admin to approve or ship</div>}
         <SerifHeadline>{loading ? "Reading today's reviews…" : cases.error ? "Your problems couldn't be loaded."
+          : !readingFirst && focus && stampFor(focus) === "confirmed" && metrics?.rating_drag && metrics.rating_drag > 0
+            ? `One bug costs ~${metrics.rating_drag.toFixed(2)}★`
           : headline({ focus, count:problems.length, drag:metrics?.rating_drag, hasData,
             spikes, stale:stale.length, readingFirst, product })}</SerifHeadline>
         <div className="today-summary">
           {loading ? "Checking problems…" : <>
             <Button variant="quiet" onClick={() => onGoCases("needs-review")}>{decisions} {plural(decisions, "decision")} waiting</Button>
-            <span>{running.length} being looked into{queued.length > 0 ? ` · ${queued.length} waiting to start` : ""}</span>
+            <i className="today-pips" aria-hidden />
+            {(running.length > 0 || queued.length > 0) && <span>{running.length} being looked into{queued.length > 0 ? ` · ${queued.length} waiting to start` : ""}</span>}
           </>}
         </div>
+        {!loading && focus && <p className="today-deck">Estimated rating impact across {product.replace(/\s*\(demo\)$/i, "")} reviews. Open the proof to see which complaints match and what changed.</p>}
       </div>
 
       {cases.error ? <ErrorState title="Your problems couldn't be loaded" detail="Try again to refresh Today." onRetry={retry} />
-        : loading ? <div className="today-placeholder" role="status" aria-label="Reading your problems"><Skeleton rows={4} height={54} /></div>
+        : loading ? <div className="today-placeholder" role="status" aria-label="Reading your problems"><div><Skeleton rows={2} height={34} /><Skeleton rows={1} height={125} /><Skeleton rows={1} height={46} /></div>
+            <div><Skeleton rows={4} height={84} /></div></div>
         : focus ? <FocusProblem row={focus} metrics={metrics} timeline={timeline.data} loading={timeline.loading}
             onOpen={() => onOpenCase(focus.id!, focus.status)}
             onTicket={reviewer && focus.finding_id != null ? () => openEngineering(focus.id!) : undefined} />
@@ -159,15 +162,17 @@ export function Today({ productName, onOpenCase, onGoCases, onGoSources, onGoPla
         </EmptyState>}
       {overview.error && !loading && <p className="today-muted">The latest measurements couldn't be loaded. Stored problems are still available. <Button variant="quiet" onClick={overview.reload}>Retry measurements</Button></p>}
 
-      <div className="today-columns">
+      {!loading && <div className="today-columns">
         <section className="today-section" aria-labelledby="today-also-title">
-          <SerifHeadline as="h2" size="section" id="today-also-title">Also worth a look</SerifHeadline>
+          <SerifHeadline as="h2" size="section" id="today-also-title">Also worth a look · {otherCount} {plural(otherCount, "item")}</SerifHeadline>
           <div>
             {also.map(row => <ListRow key={row.id} variant={stampFor(row)} title={plainWords(row.title)}
-              detail={stampFor(row) === "hunch" ? "A hunch — needs a second source" : "Proof ready for your decision"}
+              detail={row.impact?.affected_volume ? row.impact.affected_volume + " " + plural(row.impact.affected_volume, "review")
+                : row.trust?.distinct_sources ? row.trust.distinct_sources + " " + plural(row.trust.distinct_sources, "source")
+                : stampFor(row) === "hunch" ? "Needs proof" : "See proof →"}
               onClick={() => onOpenCase(row.id!, row.status)} />)}
             {requestRows.slice(0, 1).map(row => <ListRow key={row.slug} variant="request" title={plainWords(row.summary)}
-              detail={`${row.count} requesting ${plural(row.count, "review")} · read the spec`} onClick={() => setSpec(row)} />)}
+              detail={`${row.count} ${plural(row.count, "request")}`} onClick={() => setSpec(row)} />)}
             {running.map(row => {
               const step = live.data?.investigations.find(i => i.id === row.id)?.current_step;
               return <ListRow key={row.id} variant="live" title={`Looking into: ${plainWords(row.title)}`}
@@ -178,19 +183,24 @@ export function Today({ productName, onOpenCase, onGoCases, onGoSources, onGoPla
           {requests.loading && <p className="today-muted">Reading repeated requests…</p>}
           {requests.error && <p className="today-muted">Repeated requests couldn't be loaded. <Button variant="quiet" onClick={requests.reload}>Retry requests</Button></p>}
           {!also.length && !requestRows.length && !running.length && !requests.loading && !requests.error && <p className="today-muted">No other problems or repeated requests to show. New ones will appear as your sources update.</p>}
-          {extra > 0 && <p className="today-muted">{extra} more {plural(extra, "problem")} in All problems.</p>}
           {live.error && running.length > 0 && <p className="today-muted">Live progress couldn't be refreshed. Open a problem for its stored steps.</p>}
-          <div className="today-actions"><Button variant="quiet" onClick={() => onGoCases("all")}>See all problems →</Button>
-            <Button variant="quiet" onClick={onGoPlan}>Plan what to fix</Button></div>
         </section>
-        <section className="today-section" aria-labelledby="today-good-title">
+        <section className="today-section today-results" aria-labelledby="today-good-title">
           <SerifHeadline as="h2" size="section" id="today-good-title">Good news</SerifHeadline>
           {fixwatch.error ? <p className="today-muted">Fix checks couldn't be loaded. <Button variant="quiet" onClick={fixwatch.reload}>Try again</Button></p>
             : <GoodNews fixes={fixes} watches={watches} onOpen={onOpenCase} onReload={() => { overview.reload(); fixwatch.reload(); }} />}
         </section>
-      </div>
+        <div className="today-actions today-more">
+          <Button variant="quiet" onClick={() => onGoCases("all")}>See all problems {extra > 0 ? "(+" + extra + ")" : ""} →</Button>
+          <Button variant="quiet" onClick={onGoPlan}>Plan what to fix →</Button>
+        </div>
+      </div>}
 
-      <div className="today-context">
+      {!loading && <div className="today-context">
+        <div className="today-greeting">{greeting} · {product} · {date.toLocaleDateString(undefined, { weekday:"long", month:"long", day:"numeric" })} · health{" "}
+          {me?.has_data ? <><strong>{Math.round(me.health)}</strong>/100</> : portfolio.loading ? "…" : "not measured yet"}
+          {readingFirst ? " (measured after the first read)" : ""}
+          <span title="Health is higher when fewer problems and review spikes need attention."> · higher is healthier</span></div>
         <CollectionNote freshness={overview.data?.freshness} staleCount={stale.length} collecting={collecting}
           onSources={onGoSources} onCollect={reviewer ? collect : undefined} />
         {sources.error && <div className="today-context-line"><span>Source health couldn't be checked.</span><Button variant="quiet" onClick={onGoSources}>Review sources</Button></div>}
@@ -201,7 +211,7 @@ export function Today({ productName, onOpenCase, onGoCases, onGoSources, onGoPla
           {onSignIn && <Button onClick={onSignIn}>Sign in</Button>}</div>
           : isAdmin() && onAddProduct ? <div className="today-context-line"><span>Ready to track another app?</span><Button onClick={onAddProduct}>Add a product</Button></div>
           : <p className="today-muted">Your workspace admin can connect another product.</p>}
-      </div>
+      </div>}
     </div>
     {spec && <Suspense fallback={<p role="status">Opening the request…</p>}><SpecModal slug={spec.slug} title={spec.summary} onClose={() => setSpec(null)} /></Suspense>}
   </ScreenBody></div>;

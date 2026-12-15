@@ -164,6 +164,7 @@ def discover_requests(session: Session, product: str | None = None, *, llm=None,
         ratings = [rows[m].rating for m in members if rows[m].rating]
         prepared.append({
             "phrase": g["phrase"], "count": len(members), "verbatims": verbatims,
+            "source_counts": dict(Counter(rows[m].source or "unknown" for m in members)),
             "avg_rating": round(sum(ratings) / len(ratings), 1) if ratings else None,
             "intents": count_intents((texts[m], rows[m].rating) for m in members),
             "first_seen": min(dates).date().isoformat() if dates else None,
@@ -189,6 +190,7 @@ def discover_requests(session: Session, product: str | None = None, *, llm=None,
             "slug": _slug(c["phrase"]) or f"request-{i + 1}",
             "statement": statement, "phrase": c["phrase"], "label_source": source,
             "count": c["count"], "verbatims": c["verbatims"], "avg_rating": c["avg_rating"],
+            "source_counts": c["source_counts"],
             "intents": c["intents"], "first_seen": c["first_seen"],
             "last_seen": c["last_seen"], "trend": c["trend"],
         })
@@ -209,7 +211,7 @@ def cached_requests(session: Session, product: str | None, *, llm=None,
     rows = _candidates(session, product, days, now)
     ids = [r.id for r in rows]
     stamps = [aware_utc(r.created_at) for r in rows if r.created_at]
-    fp = (f"{len(rows)}:{max(stamps, default=None)}:{min(stamps, default=None)}:"
+    fp = (f"channels-v1:{len(rows)}:{max(stamps, default=None)}:{min(stamps, default=None)}:"
           f"{min(ids, default=0)}:{max(ids, default=0)}")
     row = session.get(Setting, key)
     if not force and row and isinstance(row.value, dict) and row.value.get("fingerprint") == fp:

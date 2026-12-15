@@ -2,13 +2,13 @@ import { Portfolio as PortfolioData, PortfolioProduct, PortfolioTheme, TransferS
 import { pct } from "../format";
 import { useAsync } from "../hooks";
 import { C } from "../theme";
-import { Bar, Button, Centered, ErrorState, Spark } from "../ui";
+import { Bar, Button, Centered, ErrorState } from "../ui";
 import { EmptyState, SerifHeadline, Stamp, stampFor } from "../components/casefile";
 import "./settings/ps.css";
 
 interface Props {
   onOpenProduct: (id: number) => void;
-  onOpenInvestigation: (id: number) => void;
+  onOpenInvestigation: (id: number, productId: number, status?: string) => void;
   onAddProduct?: () => void;
 }
 
@@ -48,17 +48,22 @@ export function Portfolio({ onOpenProduct, onOpenInvestigation, onAddProduct }: 
   }
 
   return (
-    <div className="ps-screen">
+    <div className="ps-screen ps-portfolio">
       <main className="ps-main">
         <header className="ps-head">
           <div className="ps-head__meta">
-            <span><b>{data.total_products}</b> {data.total_products === 1 ? "product" : "products"} · {data.needs_attention} need
-              {data.needs_attention === 1 ? "s" : ""} attention · as of {data.generated}</span>
+            <span>Health & priority · {data.generated}</span>
             <span className="ps-spacer" />
             {onAddProduct && isAdmin() && <Button variant="ghost" size="sm" icon="plus" onClick={onAddProduct}>Add a product</Button>}
           </div>
-          <SerifHeadline as="h1" size="page">{headline(data)}</SerifHeadline>
+          <SerifHeadline as="h1" size="page">All products portfolio</SerifHeadline>
+          <p className="ps-note">{headline(data)}</p>
         </header>
+        <div className="ps-display" aria-label="Portfolio summary">
+          <div><strong>{data.total_products}</strong>Connected {data.total_products === 1 ? "app" : "apps"}</div>
+          <div><strong>{data.needs_attention}</strong>Need attention</div>
+          <div><strong>{data.products.reduce((n,p) => n + p.confirmed_fixes,0)}</strong>Verified fixes</div>
+        </div>
 
         <section className="ps-section" aria-label="Every product, ranked by what needs you">
           <div className="ps-products">
@@ -68,11 +73,15 @@ export function Portfolio({ onOpenProduct, onOpenInvestigation, onAddProduct }: 
           </div>
         </section>
 
+        {onAddProduct && isAdmin() && <button className="ps-add" type="button" onClick={onAddProduct}>
+          + Connect another product
+        </button>}
+
         {themesError && <ErrorState title="Couldn't load the shared complaints" detail="This section is missing, not empty." />}
         {themes && themes.themes.length > 0 && (
           <section className="ps-section" aria-labelledby="ps-same">
-            <h2 id="ps-same">The same complaint, across products</h2>
-            <p className="ps-note">{themes.note} Shares, not counts, so a big app and a small one compare honestly.</p>
+            <h2 id="ps-same">{data.products.length > 1 ? "Shared complaints across products" : "Top complaints"}</h2>
+            <p className="ps-note">{themes.note}</p>
             <div className="ps-panel">{themes.themes.map((t) => <ThemeCompare key={t.theme_id} t={t} />)}</div>
           </section>
         )}
@@ -113,35 +122,35 @@ function headline(data: PortfolioData): string {
 }
 
 function ProductRow({ p, onOpen, onOpenInvestigation }: {
-  p: PortfolioProduct; onOpen: (id: number) => void; onOpenInvestigation: (id: number) => void;
+  p: PortfolioProduct; onOpen: (id: number) => void; onOpenInvestigation: (id: number, productId: number, status?: string) => void;
 }) {
   const weeks = (p.rating_weekly ?? []).filter((v): v is number => v != null);
-  const now = weeks.at(-1);
+  const now = p.rating_weekly?.at(-1);
   const tp = p.top_problem;
   const verdict = tp ? stampFor({ status: tp.status ?? "resolved", support_level: tp.support_level,
     needs_review: tp.needs_review, fix: tp.fix_status ? { status: tp.fix_status } : null }) : null;
   const trend = p.negative_rate_delta_pct;
   return (
     <article className="ps-product" aria-label={p.product}>
+      <header className="ps-product-bar"><button type="button" onClick={() => onOpen(p.product_id)}>
+        {p.product}{p.is_demo && !/demo/i.test(p.product) ? " · demo" : ""}
+      </button><span><i className={"ps-dot is-" + p.band} aria-hidden />{BAND_WORDS[p.band] ?? p.band_label}</span></header>
       <div className="ps-health" title={`Health ${Math.round(p.health)} of 100 — higher is better. Ranked by what needs you.`}>
         <span className="ps-health__n">{Math.round(p.health)}<small>/100</small></span>
-        <span className="ps-health__label"><i className={`ps-dot is-${p.band}`} aria-hidden />{BAND_WORDS[p.band] ?? p.band_label}</span>
-      </div>
-      <div className="ps-product__name">
-        <button type="button" onClick={() => onOpen(p.product_id)}>{p.product}{p.is_demo && !/demo/i.test(p.product) ? " · demo" : ""}</button>
-        <span>{p.headline.charAt(0).toUpperCase() + p.headline.slice(1)}</span>
-        {(p.top_topics?.length ?? 0) > 0 && (
-          <div className="ps-topics" aria-label="What people complain about">
-            {p.top_topics!.map((t) => <span key={t}>{t}</span>)}
-          </div>
-        )}
+        <span className="ps-health__label">Health score</span>
+        {now!=null && <b>{now.toFixed(2)}★ this week</b>}
       </div>
       <div className="ps-trend">
         {weeks.length >= 2 ? (
           <>
-            <Spark points={weeks} color={C.ink} width={140} height={30}
-              title={`Average rating per week over 12 weeks: ${weeks.map((w) => w.toFixed(1)).join(", ")}`} />
-            <span><b>{now!.toFixed(1)}★</b> this week</span>
+            <span>Weekly rating · {p.rating_weekly!.length} weeks</span>
+            <div className="ps-dot-chart" role="img" aria-label={"Weekly ratings, oldest first. " +
+              p.rating_weekly!.map(w=>w?.toFixed(2) ?? "no data").join(", ")}>
+              {p.rating_weekly!.map((rating,i)=><div key={i}
+                title={"Week "+(i+1)+" · "+(rating==null ? "No reviews" : rating.toFixed(2)+"★")}>
+                <i style={{height: (rating ?? 0)*20+"%"}} />
+              </div>)}
+            </div>
           </>
         ) : <span>No rating trend yet</span>}
         <span title={p.negative_rate_pct == null ? p.negative_rate_reason ?? undefined : "Share of the last 7 days' reviews rated 1–2★"}>
@@ -151,14 +160,19 @@ function ProductRow({ p, onOpen, onOpenInvestigation }: {
         </span>
       </div>
       <div className="ps-problem">
-        {tp && verdict && verdict !== "live" ? (
-          <button type="button" onClick={() => onOpenInvestigation(tp.investigation_id)}>
+        {tp && verdict ? (
+          <button type="button" onClick={() => onOpenInvestigation(tp.investigation_id, p.product_id, tp.status)}>
             <Stamp variant={verdict} compact rotation={-3} />
             <span>{tp.summary}</span>
           </button>
         ) : <span className="ps-muted">No open problem</span>}
         {p.open_problems > 1 && <span className="ps-muted">{p.open_problems} open problems in all</span>}
+        <Button variant="ghost" onClick={() => onOpen(p.product_id)}>Open workspace →</Button>
       </div>
+      <footer className="ps-product-note">
+        {p.headline}
+        {p.top_topics?.length ? <span>{p.top_topics.join(" · ")}</span> : null}
+      </footer>
     </article>
   );
 }

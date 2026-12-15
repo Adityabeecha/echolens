@@ -5,7 +5,7 @@ import { SerifHeadline } from "../components/casefile";
 import { ThemeMode, applyTheme, persistTheme, resolveTheme } from "../themeMode";
 import "./landing/public.css";
 
-export type LegalKind = "privacy" | "terms";
+export type LegalKind = "privacy" | "terms" | "security";
 
 const GITHUB_ISSUES_URL = "https://github.com/Adityabeecha/echolens/issues";
 const GITHUB_URL = "https://github.com/Adityabeecha/echolens";
@@ -19,6 +19,7 @@ const UPDATED_DATE = "5 December 2026";
 export function LegalPage({ kind }: { kind: LegalKind }) {
   const [theme, setTheme] = useState<ThemeMode>(() => resolveTheme());
   const isPrivacy = kind === "privacy";
+  const title = isPrivacy ? "Privacy Policy" : kind === "security" ? "Security & Contact" : "Terms of Service";
 
   useEffect(() => {
     applyTheme(theme);
@@ -26,18 +27,19 @@ export function LegalPage({ kind }: { kind: LegalKind }) {
   }, [theme]);
 
   useEffect(() => {
-    document.title = isPrivacy ? "Privacy Policy · EchoLens" : "Terms of Service · EchoLens";
-  }, [isPrivacy]);
+    document.title = title + " · EchoLens";
+  }, [title]);
 
   return (
-    <div className="pub-page pub-legal-page">
+    <div className={"pub-page pub-legal-page" + (kind === "security" ? " pub-security" : "")}>
       <header className="pub-wrap pub-legal-top">
         <a href="/" className="pub-legal-brand" aria-label="EchoLens home">
           <LogoLockup size={28} />
         </a>
         <nav aria-label="Legal documents" className="pub-legal-nav">
           <a href="/privacy" aria-current={isPrivacy ? "page" : undefined}>Privacy policy</a>
-          <a href="/terms" aria-current={!isPrivacy ? "page" : undefined}>Terms of service</a>
+          <a href="/terms" aria-current={kind === "terms" ? "page" : undefined}>Terms of service</a>
+          <a href="/security" aria-current={kind === "security" ? "page" : undefined}>Security</a>
         </nav>
         <span className="pub-top__spacer" />
         <ThemeToggle mode={theme} onChange={setTheme} compact />
@@ -46,11 +48,11 @@ export function LegalPage({ kind }: { kind: LegalKind }) {
       <main className="pub-wrap pub-legal">
         <a href="/" className="pub-legal__back">← Back to EchoLens</a>
         <SerifHeadline as="h1" size="page">
-          {isPrivacy ? "Privacy Policy" : "Terms of Service"}
+          {title}
         </SerifHeadline>
         <p className="pub-legal__updated">Last updated {UPDATED_DATE}</p>
 
-        {isPrivacy ? <PrivacyBody /> : <TermsBody />}
+        {isPrivacy ? <PrivacyBody /> : kind === "terms" ? <TermsBody /> : <SecurityBody />}
       </main>
 
       <footer className="pub-wrap pub-footer" aria-label="Legal and project links">
@@ -58,7 +60,7 @@ export function LegalPage({ kind }: { kind: LegalKind }) {
         <nav className="pub-footer__links" aria-label="Footer">
           <a href="/">Home</a>
           <a href="/privacy" aria-current={isPrivacy ? "page" : undefined}>Privacy policy</a>
-          <a href="/terms" aria-current={!isPrivacy ? "page" : undefined}>Terms of service</a>
+          <a href="/terms" aria-current={kind === "terms" ? "page" : undefined}>Terms of service</a>
           <a href={GITHUB_URL} target="_blank" rel="noreferrer">GitHub</a>
         </nav>
       </footer>
@@ -262,4 +264,39 @@ function TermsBody() {
       </section>
     </>
   );
+}
+
+function SecurityBody() {
+  return <div className="contact-layout">
+    <div className="contact-cards">
+      <section className="pub-legal__section">
+        <h2>Private reporting</h2>
+        <p>Start with a contact request on GitHub. Use only the title “Security contact request”. Keep all details private.</p>
+      </section>
+      <section className="pub-legal__section">
+        <h2>Next steps</h2>
+        <p>A maintainer will reply with a private reporting channel. Wait for that channel before sharing details.</p>
+      </section>
+      <section className="pub-legal__section">
+        <h2>Reporting policy</h2>
+        <p>Check which versions are supported and when to expect a response.</p>
+        <a href={GITHUB_URL + "/security/policy"}>Read the security policy ↗</a>
+      </section>
+      <section className="pub-legal__section">
+        <h2>Data and access</h2>
+        <p>See what the workspace stores and how to request data removal.</p>
+        <a href="/privacy">Read the privacy policy →</a>
+      </section>
+    </div>
+    <aside className="contact-panel" aria-label="Security contact">
+      <div className="contact-receiver" aria-hidden="true">
+        <div><span>SYS–06 // CONTACT</span><b>SECURITY</b><span>REQUEST CHANNEL</span></div>
+      </div>
+      <section>
+        <h2>Security contact</h2>
+        <p>GitHub · Public title only</p>
+        <a className="el-btn el-btn--primary" href={GITHUB_ISSUES_URL + "/new?title=Security%20contact%20request"}>Request private contact ↗</a>
+      </section>
+    </aside>
+  </div>;
 }

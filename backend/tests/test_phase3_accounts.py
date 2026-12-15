@@ -64,10 +64,16 @@ def test_invite_sets_up_an_account_the_admin_never_sees_the_password_of(env):
     # The invitee cannot sign in until they choose a password.
     assert client().post("/auth/login", json={"email": "new@team.com", "password": "!invited"}).status_code == 401
     invitee = client()
+    status = invitee.post("/auth/password-reset/status", json={"token": token})
+    assert status.json() == {"valid": True}
+    assert status.headers["cache-control"] == "no-store"
+    assert not status.cookies
     r = invitee.post("/auth/password-reset/confirm", json={"token": token, "password": NEW_PASSWORD})
     assert r.status_code == 200 and r.json()["role"] == "reviewer"
     assert invitee.get("/auth/me").json()["email"] == "new@team.com"
     # Single use.
+    for unavailable in ("", token):
+        assert client().post("/auth/password-reset/status", json={"token": unavailable}).json() == {"valid": False}
     again = client().post("/auth/password-reset/confirm", json={"token": token, "password": NEW_PASSWORD})
     assert again.status_code == 422 and "already been used" in again.json()["detail"]
     listed = {u["email"]: u for u in admin.get("/users").json()["users"]}
@@ -100,6 +106,8 @@ def test_only_the_newest_link_works_and_links_expire(env):
             accounts.redeem_link(s, first, NEW_PASSWORD)
         row = s.scalars(select(PasswordReset).where(PasswordReset.used_at.is_(None))).one()
         row.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        with pytest.raises(ValueError, match="expired"):
+            accounts.check_link(s, second)
         with pytest.raises(ValueError, match="expired"):
             accounts.redeem_link(s, second, NEW_PASSWORD)
         # Only the hash is stored.

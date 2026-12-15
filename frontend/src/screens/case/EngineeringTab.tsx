@@ -70,8 +70,6 @@ export function EngineeringTab({ inv, onReload, onGoPatterns }: Props) {
     setShipDate(fix?.shipped_at?.slice(0, 10) ?? new Date().toISOString().slice(0, 10));
     setShipNote(fix?.shipped_note ?? "");
   }, [f?.id, fix?.shipped_at, fix?.shipped_note]);
-  const repliesRequested = typeof window !== "undefined" &&
-    new URLSearchParams(window.location.search).get("replies") === "1";
 
   if (!f) {
     return (
@@ -307,7 +305,7 @@ export function EngineeringTab({ inv, onReload, onGoPatterns }: Props) {
         )}
 
         {thin && <FollowupPanel findingId={f.id} />}
-        {inv.status === "resolved" && <ReplyPanel findingId={f.id} expand={repliesRequested} />}
+        {inv.status === "resolved" && <ReplyPanel findingId={f.id} />}
       </div>
     </div>
   );

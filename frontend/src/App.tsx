@@ -8,9 +8,8 @@ import { clearAsyncCache, useWorkWatcher } from "./hooks";
 import { C, T, sans } from "./theme";
 import { AppHeader } from "./components/AppHeader";
 import { Logo } from "./components/Logo";
-import { Icon } from "./components/Icon";
 import { AskDrawer, isAskShortcut } from "./components/AskDrawer";
-import { Chat } from "./screens/Chat";
+import { AskSession, Chat } from "./screens/Chat";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { NewCaseModal } from "./components/NewCaseModal";
 import { DeleteProductModal } from "./components/DeleteProductModal";
@@ -117,11 +116,8 @@ function WorkspaceApp() {
     onAuthError(() => { if (!isGuest()) setAuthed(false); });
   }, []);
 
-  // "Import CSV" arrives as ?import=1 so Sources opens with its form showing.
-  // Consumed once: a refresh or a later visit must not reopen it.
-  useEffect(() => {
-    if (route.screen === "sources" && route.params?.import) setParams({ import: null });
-  }, [route.screen, route.params?.import, setParams]);
+  // The lazy Sources screen consumes the link after it has mounted.
+  const consumeImport = useCallback(() => setParams({ import: null }), [setParams]);
 
   useEffect(() => {
     document.title = authed ? pageTitle(route, productName) : "EchoLens";
@@ -180,7 +176,7 @@ function WorkspaceApp() {
     // copy is now just a cache to avoid a flash of the wrong UI.
     api
       .me()
-      .then((me) => { if (alive && me?.role) setRole(me.role); })
+      .then((me) => { if (alive && me?.role) setRole(isGuest() ? "viewer" : me.role); })
       .catch(() => {
         // Fail CLOSED. Falling back to the cached role restored exactly what
         // the comment above says was removed: a browser holding a planted or
@@ -254,9 +250,9 @@ function WorkspaceApp() {
     (s: Screen, params?: Record<string, string>) => {
       navigate(GLOBAL_SCREENS.includes(s)
         ? { screen: s, productId: null }
-        : { screen: s, productId: activeId, params });
+        : { screen: s, productId: activeId ?? lastProductRef.current ?? products[0]?.id ?? null, params });
     },
-    [navigate, activeId],
+    [navigate, activeId, products],
   );
 
   const openCase = useCallback(
@@ -266,7 +262,12 @@ function WorkspaceApp() {
   );
 
   const setCaseTab = useCallback(
-    (tab: CaseTab) => navigate({ ...route, tab }, { replace: true }),
+    (tab: CaseTab) => {
+      const nextParams = route.params ? { ...route.params } : undefined;
+      if (nextParams) delete nextParams.replies;
+      const cleanParams = nextParams && Object.keys(nextParams).length > 0 ? nextParams : undefined;
+      navigate({ ...route, tab, params: cleanParams }, { replace: true });
+    },
     [navigate, route],
   );
 
@@ -274,8 +275,11 @@ function WorkspaceApp() {
 
   /** Dismiss the onboarding overlay and return to the app behind it. */
   const closeOnboarding = useCallback(
-    () => navigate({ screen: "today", productId: activeId }, { replace: true }),
-    [navigate, activeId],
+    () => {
+      if (backTarget && backTarget.route.screen !== "onboarding") back();
+      else navigate({ screen: "today", productId: activeId }, { replace: true });
+    },
+    [navigate, activeId, back, backTarget],
   );
 
   // While anything is queued or running, watch for it to finish and refresh
@@ -331,10 +335,7 @@ function WorkspaceApp() {
 
   if (!authed) return (
     <>
-      <Landing onAuthed={() => setAuthed(true)} />
-      <div className="el-login-theme-toggle">
-        <ThemeToggle mode={theme} onChange={setTheme} compact />
-      </div>
+      <Landing onAuthed={() => setAuthed(true)} themeToggle={<ThemeToggle mode={theme} onChange={setTheme} compact />} />
     </>
   );
 
@@ -351,23 +352,21 @@ function WorkspaceApp() {
     );
   }
 
-  const { screen } = route;
-  const caseId = route.id ?? null;
-  const params = route.params ?? {};
-  // Onboarding is an overlay, not a takeover. It used to replace the whole
-  // window with the nav hidden, so arriving there with nothing to add — an
-  // empty workspace, or no permission to create a product — was a dead end
-  // with no way back. It now sits above the running app and can be dismissed.
-  const onboarding = screen === "onboarding";
+  // Keep the screen that launched Add product visible beneath the wizard.
+  const onboarding = route.screen === "onboarding";
+  const content = onboarding ? backTarget?.route ?? { screen: "today" as const } : route;
+  const screen = content.screen === "onboarding" ? "today" : content.screen;
+  const caseId = content.id ?? null;
+  const params = content.params ?? {};
   const key = activeId ?? "none";
   const guest = isGuest();
-  // Starting a case and importing reviews need reviewer access; a guest or a
-  // viewer is not offered buttons the server would refuse.
+  // Reviewers can investigate. Only admins can add data to the workspace.
   const canAct = canReview() && !guest && activeId != null;
+  const canImport = isAdmin() && !guest && activeId != null;
   const askShortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "\u2318 K" : "Ctrl K";
 
   return (
-    <>
+    <AskSession key={key} productId={activeId}>
     <div
       inert={askOpen ? true : undefined}
       className="el-shell"
@@ -383,26 +382,25 @@ function WorkspaceApp() {
         overflow: "hidden"
       }}
     >
-      <AppHeader key={activeId ?? "none"} screen={screen} go={go} products={products} productId={activeId}
+      {guest && <div className="el-demo-banner" role="region" aria-label="Demo">
+        <span>Guest demo mode · Exploring synthetic data (read-only)</span>
+        <button type="button" onClick={() => leaveDemo(true)}>Sign in to connect your app →</button>
+        <button type="button" onClick={() => leaveDemo(false)}>Exit demo</button>
+      </div>}
+      <AppHeader onTour={() => setTourOpen(true)} key={activeId ?? "none"} screen={screen} go={go} products={products} productId={activeId}
         onSwitchProduct={switchProduct} onLogo={onLogo} onAsk={openAsk} askShortcut={askShortcut}
         theme={theme} onThemeChange={setTheme} onLogout={guest ? () => leaveDemo(true) : logout}
         onAddProduct={() => navigate({ screen: "onboarding", productId: activeId })} liveKey={reloadKey} guest={guest}
         onRunInvestigation={canAct ? () => setNewCaseOpen(true) : undefined}
-        onImportCsv={canAct ? () => go("sources", { import: "1" }) : undefined} />
-      {guest && <div className="el-demo-banner" role="region" aria-label="Demo">
-        <span>You're exploring the demo</span><span aria-hidden>·</span>
-        <button type="button" onClick={() => leaveDemo(true)}>Sign in</button><span aria-hidden>·</span>
-        <button type="button" onClick={() => leaveDemo(false)}>Exit demo</button>
-      </div>}
+        onImportCsv={canImport ? () => go("sources", { import: "1" }) : undefined} />
+
       <main id="main-content" className="el-workspace">
         <ErrorBoundary // The tab is part of the key: a TraceTab that threw stayed broken when
           // you switched to Finding, because nothing in the key had changed.
           resetKey={`${screen}:${caseId}:${route.tab ?? ""}:${activeId}`} onGoHome={() => go("today")}>
           {/* Product-scoped screens remount per product so they re-fetch; the
               case detail is keyed by case id for the same reason. */}
-          {/* `onboarding` renders Today underneath: the wizard is a layer over
-              the running app now, so there has to be an app behind it. */}
-          {(screen === "today" || onboarding) && (
+          {screen === "today" && (
             <Today
               key={key}
               productName={productName}
@@ -413,7 +411,7 @@ function WorkspaceApp() {
               onAddProduct={() => navigate({ screen: "onboarding", productId: activeId })}
               // A guest signing in is a sign-OUT of the guest visit: it clears
               // the guest flag and returns to the door.
-              onSignIn={logout}
+              onSignIn={() => leaveDemo(true)}
               reloadKey={reloadKey}
               bumpReload={bumpReload}
             />
@@ -426,8 +424,11 @@ function WorkspaceApp() {
               productId={activeId}
               params={params}
               setParams={setParams}
+              onSignIn={() => leaveDemo(true)}
               onOpenCase={openCase}
               onNewCase={() => setNewCaseOpen(true)}
+              onOpenReplies={id => navigate({ screen:"case", id, productId:activeId, tab:"engineering", params:{ replies:"1" } })}
+              onGoPlan={item => go("plan", item == null ? undefined : { item:String(item), kind:typeof item === "number" ? "bugs" : "requests" })}
               reloadKey={reloadKey}
               bumpReload={bumpReload}
             />
@@ -437,7 +438,13 @@ function WorkspaceApp() {
             <CaseDetail
               key={caseId}
               caseId={caseId}
-              tab={route.tab ?? "finding"}
+              tab={content.tab ?? "finding"}
+              repliesMode={params.replies === "1"}
+              onSetRepliesMode={(open) => navigate({
+                screen: "case", id: caseId, productId: activeId, tab: "engineering",
+                params: open ? { ...params, replies: "1" } :
+                  Object.fromEntries(Object.entries(params).filter(([key]) => key !== "replies")),
+              })}
               productName={productName}
               onTab={setCaseTab}
               onBack={back}
@@ -458,7 +465,7 @@ function WorkspaceApp() {
 
           {screen === "sources" && (
             <ScreenChunk>
-              <Sources key={key} productName={productName} openImport={params.import === "1"}
+              <Sources key={key} productName={productName} openImport={params.import === "1"} onConsumeImport={consumeImport}
                        onAddProduct={() => navigate({ screen: "onboarding", productId: activeId })} />
             </ScreenChunk>
           )}
@@ -484,23 +491,16 @@ function WorkspaceApp() {
               they carry a named Back instead of a nav highlight. */}
           {screen === "plan" && (
             <ScreenChunk>
-              <Backlog key={key} onOpenInvestigation={openCase} onBack={back}
+              <Backlog key={key} target={params.item} initialKind={params.kind === "requests" ? "requests" : "bugs"} onOpenInvestigation={openCase} onBack={back}
                        onGoCases={() => go("cases")}
                        backLabel={backTarget?.label ?? "All problems"} />
             </ScreenChunk>
           )}
-          {/* Intelligence: the learned-patterns map and proven fixes, with
-              calibration one click away. (The full hub replaces this.) */}
           {(screen === "intelligence" || screen === "memory") && (
-            <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-              <div className="el-intel-link">
-                <span>How often is EchoLens right when it says it is sure?</span>
-                <button type="button" onClick={() => go("settings", { section: "calibration" })}>
-                  See calibration in Settings <Icon name="arrowRight" size={13} />
-                </button>
-              </div>
               <ScreenChunk>
                 <LearnedPatterns
+                  sectionParam={params.section}
+                  onSection={section => setParams({section})}
                   key={key}
                   productName={productName}
                   view={LEARNED_VIEWS.includes(params.view as LearnedView) ? params.view as LearnedView : "map"}
@@ -509,14 +509,16 @@ function WorkspaceApp() {
                   onGoCases={() => go("cases")}
                 />
               </ScreenChunk>
-            </div>
           )}
 
           {screen === "portfolio" && (
             <ScreenChunk>
               <Portfolio
                 onOpenProduct={switchProduct}
-                onOpenInvestigation={(id) => openCase(id, "resolved")}
+                onOpenInvestigation={(id, productId, status) => {
+                  setActiveProduct(productId);
+                  navigate({ screen: "case", id, productId, tab: caseTabFor(status) });
+                }}
                 onAddProduct={() => navigate({ screen: "onboarding", productId: activeId })}
               />
             </ScreenChunk>
@@ -535,9 +537,6 @@ function WorkspaceApp() {
                   setActiveProduct(id);
                   api.products().then((r) => setProducts(r.products)).catch(reportAs("products: after create"));
                   api.activateProduct(id).catch(reportAs("activate new product"));
-                }}
-                onCancel={() => {
-                  closeOnboarding();
                 }}
                 onDone={() => finishOnboarding("today")}
                 onReviewSignals={() => finishOnboarding("cases", { signals: "1" })}
@@ -581,12 +580,12 @@ function WorkspaceApp() {
         />
       )}
       <Toasts />
-      {tourOpen && !onboarding && <FirstRunTour onClose={closeTour} />}
+      {tourOpen && !onboarding && <FirstRunTour onClose={closeTour} onNavigate={go} onOpenCase={openCase} />}
     </div>
     {askOpen && <AskDrawer productId={activeId} productName={productName} onClose={closeAsk}
-      returnFocus={askReturnFocus.current}
+      returnFocus={askReturnFocus.current} onFullPage={() => { closeAsk(); go("ask"); }}
       onOpenInvestigation={(id) => { closeAsk(); openCase(id); }} />}
-    </>
+    </AskSession>
   );
 
   /** Leaving the wizard: adopt the new product, then land where asked. */

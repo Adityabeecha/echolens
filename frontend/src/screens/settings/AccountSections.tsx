@@ -38,7 +38,7 @@ export function AccountSection() {
 
   if (isGuest()) return (
     <div className="ps-sections">
-      <SerifHeadline as="h1" size="page">You're exploring the demo.</SerifHeadline>
+      <SerifHeadline as="h1" size="page">Account · Guest</SerifHeadline>
       <p className="ps-note">Sign in with your own account to see and change its details.</p>
     </div>
   );
@@ -66,8 +66,18 @@ export function AccountSection() {
   const google = me.data.sign_in === "google";
   return (
     <div className="ps-sections">
-      <SerifHeadline as="h1" size="page">Signed in as {me.data.email ?? "this workspace's admin"}.</SerifHeadline>
-      <p className="ps-note">Your role is <b>{roleLabel(me.data.role)}</b>. An admin can change it in Team.</p>
+      <SerifHeadline as="h1" size="page">Account</SerifHeadline>
+      <section className="ps-section" aria-labelledby="ps-operator">
+        <h2 id="ps-operator">Operator profile</h2>
+        <div className="ps-profile">
+          <div className="ps-monogram" aria-hidden="true">{(me.data.email ?? me.data.role).slice(0,2).toUpperCase()}</div>
+          <dl>
+            <dt>Work email</dt><dd>{me.data.email ?? "Local workspace"}</dd>
+            <dt>Role</dt><dd>{roleLabel(me.data.role)}</dd>
+            <dt>Sign-in method</dt><dd>{me.data.sign_in ? SIGN_IN_LABEL[me.data.sign_in] : "Local development"}</dd>
+          </dl>
+        </div>
+      </section>
       <section className="ps-section" aria-labelledby="ps-password">
         <h2 id="ps-password">Password</h2>
         {google ? (
@@ -125,17 +135,20 @@ export function TeamSection({ admin }: { admin: boolean }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [link, setLink] = useState<{ email: string; link: string; why: string } | null>(null);
+  const [query, setQuery] = useState("");
   const [confirmRemove, setConfirmRemove] = useState<number | null>(null);
 
   if (!admin) return (
     <div className="ps-sections">
-      <SerifHeadline as="h1" size="page">Your workspace admin manages the team.</SerifHeadline>
-      <p className="ps-note">Ask them to add someone or change a role.</p>
+      <SerifHeadline as="h1" size="page">Team &amp; roles</SerifHeadline>
+      <p className="ps-note">Your workspace admin can add members and change their roles.</p>
+      <Roles />
     </div>
   );
   if (team.loading && !team.data) return <div className="ps-sections"><Skeleton rows={3} height={64} /></div>;
   if (team.error || !team.data) return <ErrorState title="Couldn't load the team" onRetry={team.reload} />;
   const { users, access_requests: requests, email_enabled: emailOn } = team.data;
+  const members = users.filter(u => (u.email+" "+u.role).toLowerCase().includes(query.trim().toLowerCase()));
   const noEmail = "Email isn't set up on this workspace, so nothing was sent.";
 
   const invite = async (address: string, as: Role, e?: FormEvent) => {
@@ -173,10 +186,10 @@ export function TeamSection({ admin }: { admin: boolean }) {
 
   return (
     <div className="ps-sections">
-      <SerifHeadline as="h1" size="page">{users.length} {users.length === 1 ? "person" : "people"} on this team.</SerifHeadline>
+      <SerifHeadline as="h1" size="page">Team &amp; roles · {users.length} {users.length === 1 ? "member" : "members"}</SerifHeadline>
 
       <section className="ps-section" aria-labelledby="ps-invite">
-        <h2 id="ps-invite">Add someone</h2>
+        <h2 id="ps-invite">Invite member</h2>
         <form className="ps-panel" onSubmit={(e) => void invite(email, role, e)} noValidate>
           <div className="ps-row" style={{ alignItems: "flex-end" }}>
             <label className="ps-field" style={{ flex: "1 1 240px" }}><span>Email</span>
@@ -217,8 +230,11 @@ export function TeamSection({ admin }: { admin: boolean }) {
       )}
 
       <section className="ps-section" aria-labelledby="ps-members">
-        <h2 id="ps-members">Members</h2>
-        {users.map((u) => (
+        <h2 id="ps-members">Team members</h2>
+        <input className="ps-input" type="search" aria-label="Search members" placeholder="Search members or roles…"
+          value={query} onChange={e=>setQuery(e.target.value)} />
+        {!members.length && <p className="ps-note">No members match that search.</p>}
+        {members.map((u) => (
           <div key={u.id} className="ps-card">
             <div className="ps-row" style={{ justifyContent: "space-between" }}>
               <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
@@ -251,6 +267,17 @@ export function TeamSection({ admin }: { admin: boolean }) {
           </div>
         ))}
       </section>
+      <Roles />
     </div>
   );
+}
+
+function Roles() {
+  return <section className="ps-section" aria-labelledby="ps-roles">
+    <h2 id="ps-roles">Role permissions</h2>
+    <table className="ps-table">
+      <thead><tr><th>Role</th><th>Workspace access</th></tr></thead>
+      <tbody>{ROLE_OPTIONS.map(role=><tr key={role.value}><td>{role.label}</td><td>{role.hint}</td></tr>)}</tbody>
+    </table>
+  </section>;
 }

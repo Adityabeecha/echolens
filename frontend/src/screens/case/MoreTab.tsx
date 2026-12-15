@@ -7,6 +7,7 @@ import { Button } from "../../ui";
 import { ProductDecisionCard, RecommendationRow, ShareCard } from "./CaseActions";
 import { EngineeringTab } from "./EngineeringTab";
 import { DecisionCard, FollowupCard, WhyNotPanel } from "./FindingTab";
+import { ReplyPanel } from "./ReplyPanel";
 
 /**
  * Everything the problem page keeps below the fold: the short decision with its
@@ -14,8 +15,10 @@ import { DecisionCard, FollowupCard, WhyNotPanel } from "./FindingTab";
  * the team decided, sharing, the ticket and fix watch in full (with reply
  * drafts), causes ruled out, follow-up questions, and merging a duplicate.
  */
-export function MoreTab({ inv, onReload, onGoPatterns, onOpenEvidence, onMerged }: {
+export function MoreTab({ inv, repliesMode = false, onExitReplies, onReload, onGoPatterns, onOpenEvidence, onMerged }: {
   inv: Investigation;
+  repliesMode?: boolean;
+  onExitReplies?: () => void;
   onReload: () => Promise<unknown> | void;
   onGoPatterns: () => void;
   onOpenEvidence: (e: Evidence) => void;
@@ -24,6 +27,21 @@ export function MoreTab({ inv, onReload, onGoPatterns, onOpenEvidence, onMerged 
   const f = inv.finding;
   const reviewer = canReview();
   const challenged = f?.status === "challenged";
+
+  if (repliesMode && f && inv.status === "resolved") {
+    return (
+      <div className="cv-more__stack">
+        <ReplyPanel
+          findingId={f.id}
+          dedicated
+          expand
+          caseTitle={inv.title}
+          onShowEngineering={onExitReplies}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="cv-more__stack">
       {f?.decision && (

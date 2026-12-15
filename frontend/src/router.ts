@@ -86,11 +86,8 @@ export function useRouter(initial: Route) {
     // added a browser entry you then had to press Back through.
     if (sameEntry) return;
 
-    if (opts?.replace) {
-      stack.current[Math.max(0, stack.current.length - 1)] = prev;
-    } else {
-      stack.current.push(prev);
-    }
+    // Replacing the current entry leaves its predecessor unchanged.
+    if (!opts?.replace) stack.current.push(prev);
     setRoute(next);
 
     const url = formatRoute(next);

@@ -4,7 +4,10 @@ import App from "./App";
 import { currentLocation, legacyHashTarget, shareToken } from "./nav";
 import { Centered } from "./ui";
 import { initMonitoring } from "./monitor";
+import "@fontsource-variable/inter";
+import "@fontsource-variable/roboto-mono";
 import "./tokens.css";
+import "./instrument.css";
 
 initMonitoring();
 
@@ -44,6 +47,7 @@ function Root() {
   if (pathname === "/privacy") {
     return <Suspense fallback={<Centered>Loading…</Centered>}><LegalPage kind="privacy" /></Suspense>;
   }
+  if (pathname === "/security") return <Suspense fallback={<Centered>Loading…</Centered>}><LegalPage kind="security" /></Suspense>;
   if (pathname === "/terms") {
     return <Suspense fallback={<Centered>Loading…</Centered>}><LegalPage kind="terms" /></Suspense>;
   }

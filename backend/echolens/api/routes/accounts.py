@@ -19,8 +19,11 @@ class ResetRequestBody(BaseModel):
     email: str = Field(max_length=256)
 
 
-class ResetConfirmBody(BaseModel):
+class ResetLinkBody(BaseModel):
     token: str = Field(max_length=256)
+
+
+class ResetConfirmBody(ResetLinkBody):
     password: str = Field(max_length=256)
 
 
@@ -72,6 +75,20 @@ def password_reset_request(body: ResetRequestBody, request: Request) -> dict:
         _send_later(accounts.email_link, target[0], target[1], "reset")
     return {"sent": True, "message": "If that address has an EchoLens password, a reset link is on its way. "
                                      "It works once, for one hour."}
+
+
+@router.post("/auth/password-reset/status")
+@limiter.limit("10/minute")
+def password_reset_status(body: ResetLinkBody, request: Request, response: Response) -> dict:
+    """The access display only needs a yes/no answer, never an account identity."""
+    from echolens import accounts
+    response.headers["Cache-Control"] = "no-store"
+    with session_scope() as session:
+        try:
+            accounts.check_link(session, body.token)
+        except ValueError:
+            return {"valid": False}
+    return {"valid": True}
 
 
 @router.post("/auth/password-reset/confirm")

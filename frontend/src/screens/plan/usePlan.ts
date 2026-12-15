@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { QuarterPlan, api, canReview, getActiveProduct, getSessionGeneration, isGuest } from "../../api";
+import { PlanKind, QuarterPlan, api, canReview, getActiveProduct, getSessionGeneration, isGuest } from "../../api";
 import { Draft, fromPlan, mergeReply } from "./model";
 
 // A departing screen may still be saving when the same product is opened again.
 const departures=new Map<string,{draft:Draft;completion:Promise<boolean>}>();
 
 /** Serial saves keep a slow reply from replacing newer slider or effort edits. */
-export function usePlan() {
+export function usePlan(initialKind: PlanKind = "bugs") {
   const productId=useRef(getActiveProduct()).current;
   const generation=useRef(getSessionGeneration()).current, key=`${generation}:${productId}`;
   const [plan,setPlan]=useState<QuarterPlan|null>(null);
@@ -26,7 +26,7 @@ export function usePlan() {
       const p=await api.backlogPlan(undefined,"all");
       if(!mounted.current || seq!==loadSeq.current)return;
       const restore=departing && !completed;
-      const d=restore ? departing.draft : fromPlan(p,current.current?.kind ?? departing?.draft.kind ?? "bugs");
+      const d=restore ? departing.draft : fromPlan(p,current.current?.kind ?? departing?.draft.kind ?? initialKind);
       setPlan(p);current.current=d;setDraft(d);
       if(restore){rev.current=1;saved.current=0;setError("Your edits are still here. The previous save failed; retry saving.");}
       else setError(null);

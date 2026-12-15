@@ -53,7 +53,7 @@ export function TeamRules({ productName, onOpenInvestigation }: { productName: s
     <div className="learned-row"><Button variant="primary" type="submit" loading={busy} disabled={!draft.trim()}>{editing != null ? 'Save rule' : 'Add rule'}</Button><Button type="button" disabled={busy} onClick={() => { setAdding(false); setEditing(null); setDraft(''); setSaveError(null); }}>Cancel</Button></div>
   </form>;
   return <section className="learned-stack" aria-label="Rules you’ve taught it">
-    <div><SerifHeadline as="h2" size="section">Your team’s hints, kept in view.</SerifHeadline><p className="learned-intro">Rules and corrections guide investigations for {productName || 'this product'}. They are human hints, never proof. EchoLens still has to find exhibits that support a conclusion.</p></div>
+    <div><SerifHeadline as="h2" size="section">{rules.filter(rule=>rule.status === 'active').length} active rules</SerifHeadline><p className="learned-intro">Rules guide investigations for {productName || 'this product'}. Each conclusion still needs supporting exhibits.</p></div>
     {!editable && <p className="learned-meta">{isGuest() ? 'Sign in as a reviewer to add, edit or retire rules.' : 'A reviewer or admin can add, edit or retire rules.'}</p>}
     {editable && !adding && editing == null && <div><Button variant="primary" onClick={() => { setAdding(true); setDraft(''); setSaveError(null); }}>Add a rule</Button></div>}
     {adding && <Panel title="Teach it a rule" tone="inset">{form}</Panel>}
@@ -68,7 +68,7 @@ export function TeamRules({ productName, onOpenInvestigation }: { productName: s
         </span>}
       </EmptyState>}
       {rules.filter((rule) => showRetired || rule.status === 'active').map((rule) => <article key={rule.id} className="learned-rule">
-        <div className="learned-row"><span className="learned-hint">{rule.origin === 'correction' ? 'Human correction · hint only' : 'Team rule · hint only'}</span>{rule.status === 'retired' && <span className="learned-meta">Retired</span>}</div>
+        <div className="learned-row"><strong>Rule #{rule.id}</strong><span className="learned-hint">{rule.origin === 'correction' ? 'Human correction · hint only' : 'Team rule · hint only'}</span>{rule.status === 'retired' && <span className="learned-meta">Retired</span>}</div>
         {editing === rule.id ? form : <p className="learned-rule-text">{rule.text}</p>}
         <p className="learned-meta">{rule.author || 'Author not recorded'} · Added {friendlyDate(rule.created_at)}{rule.updated_at !== rule.created_at ? ` · Updated ${friendlyDate(rule.updated_at)}` : ''} · {productName || 'This product'}</p>
         <div className="learned-row" style={{ marginTop: 12 }}>

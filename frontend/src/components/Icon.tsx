@@ -21,6 +21,14 @@ import { CSSProperties } from "react";
  */
 
 const P: Record<string, string> = {
+  calendar: "M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2ZM3 10h18M8 3v4M16 3v4",
+  clipboard: "M9 5H6q-2 0-2 2v13q0 2 2 2h12q2 0 2-2V7q0-2-2-2h-3M9 3h6v4H9zM8 14l3 3 5-6",
+  book: "M20 3H7Q4 3 4 6v12q0-2 3-2h13ZM4 18q0 3 3 3h13m-1-5v5",
+  database: "M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0",
+  more: "M5 12h.1m6.9 0h.1m6.9 0h.1",
+  power: "M12 2v10M6 5a9 9 0 1 0 12 0",
+  person: "M12 3a4 4 0 1 0 .01 0M5 21v-2a7 6 0 0 1 14 0v2",
+  bolt: "M14 2 4 14h7l-1 8 10-12h-7z",
   // ── navigation ──────────────────────────────────────────────────────────
   // Today: a viewfinder. What needs your attention right now.
   today: "M12 3v3M12 18v3M3 12h3M18 12h3M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",

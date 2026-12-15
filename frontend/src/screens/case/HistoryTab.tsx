@@ -1,7 +1,7 @@
 import { Investigation } from "../../api";
 import { when } from "../../format";
-import { C, MEASURE, R, S, T, mono } from "../../theme";
-import { EmptyState } from "../../ui";
+import { C } from "../../theme";
+import { Button, EmptyState } from "../../ui";
 import { Icon } from "../../components/Icon";
 
 const KIND: Record<string, { color: string; icon: string }> = {
@@ -15,7 +15,6 @@ const KIND: Record<string, { color: string; icon: string }> = {
   fix_shipped: { color: C.accent, icon: "shipped" },
   verified: { color: C.good, icon: "check" },
   regressed: { color: C.bad, icon: "warning" },
-  // v15: product decisions and partial challenges
   decision: { color: C.info, icon: "diamond" },
   evidence_rejected: { color: C.bad, icon: "close" },
   rec_edited: { color: C.accent, icon: "retry" },
@@ -24,11 +23,8 @@ const KIND: Record<string, { color: string; icon: string }> = {
 };
 
 /**
- * What happened to this case, and who decided it.
- *
- * Human decisions were previously invisible after the fact: challenging a
- * finding silently spawned a new case and left the old one looking as though
- * nothing had happened to it.
+ * Case audit ledger (reference 35-history).
+ * Records every investigation event, human decision, challenge, ticket and fix watch.
  */
 export function HistoryTab({ inv, onOpenCase }: {
   inv: Investigation; onOpenCase: (id: number, status?: string) => void;
@@ -36,7 +32,7 @@ export function HistoryTab({ inv, onOpenCase }: {
   const events = inv.history ?? [];
   if (events.length === 0) {
     return (
-      <div style={{ flex: 1, overflow: "auto", padding: `${S[6]} ${S[6]}` }}>
+      <div className="case-history">
         <EmptyState
           title="Nothing has happened to this problem yet"
           body="Reviews, challenges, re-opens, filed issues and verified fixes all appear here as they happen."
@@ -45,76 +41,86 @@ export function HistoryTab({ inv, onOpenCase }: {
     );
   }
 
+  function downloadHistory() {
+    const file = new Blob([JSON.stringify({ case_id: inv.id, events }, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(file);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "echolens-problem-" + inv.id + "-history.json";
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  const conf = inv.finding?.confidence != null ? `${Math.round(inv.finding.confidence * 100)}%` : "—";
+  const firstAt = events[0]?.at ? when(events[0].at) : "—";
+  const lastAt = events[events.length - 1]?.at ? when(events[events.length - 1].at) : "—";
+
   return (
-    <div style={{ flex: 1, overflow: "auto" }}>
-      <div style={{ maxWidth: MEASURE, padding: `${S[6]} ${S[6]} ${S[12]}` }}>
-        {events.map((e, i) => {
-          const k = KIND[e.kind] ?? { color: C.muted, icon: "dot" };
-          const last = i === events.length - 1;
-          return (
-            <div key={i} style={{ display: "grid", gridTemplateColumns: "26px 1fr",
-                                  columnGap: S[3] }}>
-              <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
-                <div style={{ width: 22, height: 22, borderRadius: "50%", flex: "none",
-                              border: `1px solid ${k.color}66`, background: C.card,
-                              color: k.color, display: "grid",
-                              placeItems: "center" }}>
-                  <Icon name={k.icon} size={12} />
-                </div>
-                <div style={{ width: 1, flex: 1, minHeight: 12,
-                              background: last ? "transparent" : C.border2 }} />
-              </div>
-              <div style={{ paddingBottom: 18, minWidth: 0 }}>
-                <div style={{ fontFamily: mono, fontSize: T.micro, color: C.faint,
-                              letterSpacing: ".06em" }}>
-                  {when(e.at)}
-                  {e.by && <span style={{ color: C.dim }}> · {e.by}</span>}
-                </div>
-                <div style={{ fontSize: T.base, color: C.text2, marginTop: S[1], lineHeight: "var(--el-lh-normal)" }}>
+    <div className="case-history">
+      <header>
+        <strong>06 // CASE AUDIT LEDGER · {events.length} {events.length === 1 ? "EVENT" : "EVENTS"}</strong>
+        <Button size="sm" onClick={downloadHistory}>[ Export audit JSON ↓ ]</Button>
+      </header>
+
+      <div className="case-history__summary">
+        <div><span>TOTAL EVENTS</span><b>{events.length}</b></div>
+        <div><span>CASE STATUS</span><b>{(inv.case_status || inv.status || "open").replace(/_/g, " ")}</b></div>
+        <div><span>CONFIDENCE</span><b>{conf}</b></div>
+        <div><span>TIMELINE</span><b>{firstAt === lastAt ? firstAt : `${firstAt} → ${lastAt}`}</b></div>
+      </div>
+
+      <table>
+        <thead>
+          <tr><th>Local time</th><th>Event / action</th><th>Actor / agent</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          {events.map((e, i) => {
+            const k = KIND[e.kind] ?? { color: C.muted, icon: "dot" };
+            const at = e.at && new Date(e.at);
+            return (
+              <tr key={i}>
+                <td>
+                  <time dateTime={e.at ?? undefined}>
+                    {when(e.at)}
+                    {at && !isNaN(at.getTime()) && <><br />{at.toLocaleTimeString()}</>}
+                  </time>
+                </td>
+                <td>
                   {e.text}
                   {e.case_id != null && (
-                    <button onClick={() => onOpenCase(e.case_id!)}
-                      className="el-btn el-btn--sm"
-                      style={{ color: C.accent, marginLeft: S[2],
-                               fontFamily: mono, fontSize: T.sm, padding: `0 ${S[1]}` }}>
-                      open case #{e.case_id}
-                      <Icon name="arrowRight" size={11} />
-                    </button>
+                    <>{" "}<Button size="sm" variant="quiet" onClick={() => onOpenCase(e.case_id!)}>
+                      Open case #{e.case_id} →
+                    </Button></>
                   )}
-                </div>
-                {e.note && (
-                  <div style={{ fontSize: T.sm, color: C.text3, marginTop: S[1], padding: `${S[2]} ${S[3]}`,
-                                background: C.card, border: `1px solid ${C.border2}`,
-                                borderRadius: R.control, lineHeight: "var(--el-lh-normal)", fontStyle: "italic" }}>
-                    “{e.note}”
-                  </div>
-                )}
-                {e.actual_cause && (
-                  <div style={{ fontSize: T.sm, color: C.text3, marginTop: S[2], lineHeight: "var(--el-lh-normal)" }}>
-                    <strong>Human-provided cause (not evidence):</strong> {e.actual_cause}
-                  </div>
-                )}
-              </div>
-            </div>
-          );
-        })}
-        {(inv.related_evidence?.length ?? 0) > 0 && (
-          <div style={{ marginTop: S[4], padding: S[4], border: `1px solid ${C.border2}`, borderRadius: R.card }}>
-            <div style={{ fontSize: T.base, color: C.text2 }}>Related evidence from merged problems</div>
-            <div style={{ fontSize: T.sm, color: C.dim, marginTop: S[1] }}>
-              Linked to the original record. This does not add support to this case's finding.
-            </div>
+                  {e.note && <blockquote>“{e.note}”</blockquote>}
+                  {e.actual_cause && <p className="case-history__cause"><strong>Reviewer’s explanation</strong> · {e.actual_cause}</p>}
+                </td>
+                <td className="case-history__actor">{e.by || "SYSTEM // AUTO"}</td>
+                <td>
+                  <span style={{ color: k.color, borderColor: k.color }}>
+                    <Icon name={k.icon} size={12} /> [ {e.kind.replace(/_/g, " ")} ]
+                  </span>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+
+      {(inv.related_evidence?.length ?? 0) > 0 && (
+        <section className="case-history__related">
+          <h3>Related evidence from merged problems</h3>
+          <p>Linked to the original record. This does not add support to this case's finding.</p>
+          <div className="case-history__related-list">
             {inv.related_evidence!.map((e) => (
-              <div key={`${e.source_case_id}:${e.id}`} style={{ marginTop: S[3] }}>
-                <div style={{ fontFamily: mono, fontSize: T.xs, color: C.muted }}>
-                  case #{e.source_case_id} · {e.id} · {e.source} · {e.ref}
-                </div>
-                <div style={{ fontSize: T.sm, color: C.text3, marginTop: S[1] }}>{e.snippet}</div>
+              <div key={`${e.source_case_id}:${e.id}`} className="case-history__related-item">
+                <span>CASE #{e.source_case_id} · {e.id} · {e.source} · {e.ref}</span>
+                <p>{e.snippet}</p>
               </div>
             ))}
           </div>
-        )}
-      </div>
+        </section>
+      )}
     </div>
   );
 }

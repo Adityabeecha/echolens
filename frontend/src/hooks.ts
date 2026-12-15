@@ -171,6 +171,9 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = [], opts?: {
  *
  * Returns a ref to put on the dialog element.
  */
+// Nested sheets share one Escape key. Only the topmost dialog owns the keyboard.
+const activeDialogs: symbol[] = [];
+
 export function useDialog(onClose: () => void, enabled = true, dismissible = true) {
   const ref = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef(onClose);
@@ -181,6 +184,8 @@ export function useDialog(onClose: () => void, enabled = true, dismissible = tru
   useEffect(() => {
     if (!enabled) return;
     const root = ref.current;
+    const dialog = Symbol();
+    activeDialogs.push(dialog);
     const previous = document.activeElement as HTMLElement | null;
 
     // No `offsetParent` check: it is null for any `position: fixed` element,
@@ -191,7 +196,7 @@ export function useDialog(onClose: () => void, enabled = true, dismissible = tru
         root?.querySelectorAll<HTMLElement>(
           'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
         ) ?? [],
-      ).filter((el) => !el.hasAttribute("hidden") && el.getAttribute("aria-hidden") !== "true");
+      ).filter((el) => !el.hasAttribute("hidden") && el.getAttribute("aria-hidden") !== "true" && (!el.getClientRects || el.getClientRects().length > 0));
 
     // Focus the first real control, not the dialog itself, so a screen reader
     // lands on something actionable.
@@ -201,11 +206,14 @@ export function useDialog(onClose: () => void, enabled = true, dismissible = tru
     // is still null for all of them and the focusable filter returns nothing.
     // Focus then stayed on the button that opened the dialog.
     const raf = requestAnimationFrame(() => {
-      const first = focusable()[0];
+      if (activeDialogs[activeDialogs.length - 1] !== dialog) return;
+      const controls = focusable();
+      const first = controls.find(el => el.hasAttribute("data-initial-focus")) ?? controls[0];
       (first ?? root)?.focus();
     });
 
     const onKey = (e: KeyboardEvent) => {
+      if (activeDialogs[activeDialogs.length - 1] !== dialog) return;
       if (e.key === "Escape") {
         if (!dismissibleRef.current) return;
         e.stopPropagation();
@@ -233,7 +241,10 @@ export function useDialog(onClose: () => void, enabled = true, dismissible = tru
       document.removeEventListener("keydown", onKey, true);
       // Send focus back where it came from, so closing a dialog does not dump
       // the caret at the top of the document.
-      previous?.focus?.();
+      const index = activeDialogs.indexOf(dialog);
+      const wasTop = index === activeDialogs.length - 1;
+      if (index >= 0) activeDialogs.splice(index, 1);
+      if (wasTop) previous?.focus?.({preventScroll:true});
     };
   }, [enabled]);
 

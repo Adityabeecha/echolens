@@ -34,12 +34,12 @@ const documentLike = {
 themeMode.applyTheme("light", documentLike);
 assert.equal(root.dataset.theme, "light");
 assert.equal(root.style.colorScheme, "light");
-assert.equal(meta.content, "#FFFFFF");
+assert.equal(meta.content, "#f0ede6");
 
 themeMode.applyTheme("dark", documentLike);
 assert.equal(root.dataset.theme, "dark");
 assert.equal(root.style.colorScheme, "dark");
-assert.equal(meta.content, "#0B0B0F");
+assert.equal(meta.content, "#141516");
 
 themeMode.persistTheme("light", storage);
 assert.equal(storage.getItem(themeMode.THEME_STORAGE_KEY), "light");

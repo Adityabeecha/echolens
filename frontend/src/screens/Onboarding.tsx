@@ -1,11 +1,10 @@
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { OnboardStatus, Snapshot, SourcePreview, api, isAdmin, isGuest } from "../api";
 import { plural } from "../format";
-import { useDialog } from "../hooks";
+import { useDialog, useMediaQuery } from "../hooks";
 import { C } from "../theme";
 import { Button, Dot } from "../ui";
 import { Icon } from "../components/Icon";
-import { Logo } from "../components/Logo";
 import { ReleaseChart, SerifHeadline, StatTile } from "../components/casefile";
 import {
   backfillProgressView,
@@ -23,7 +22,6 @@ interface Props {
   onReviewSignals: () => void;
   onManageSources: () => void;
   canSkip: boolean;
-  onCancel: () => void;
   /** Dismiss the overlay. Always available — nobody is trapped here. */
   onClose: () => void;
   /** Called the moment the product exists, so it becomes the active scope
@@ -42,13 +40,14 @@ interface Props {
  * Now the app stays visible behind it and it can always be closed.
  */
 export function Onboarding({
-  onDone, onReviewSignals, onManageSources, canSkip, onCancel, onClose, onProductCreated,
+  onDone, onReviewSignals, onManageSources, canSkip, onClose, onProductCreated,
 }: Props) {
   const [phase, setPhase] = useState<"form" | "running">("form");
   const [product, setProduct] = useState("");
   // Collection continues in the background, so the dialog remains dismissible
   // and focus-contained in both phases.
-  const ref = useDialog(onClose);
+  const dismiss = phase === "running" ? onDone : onClose;
+  const ref = useDialog(dismiss);
 
   const body = !isAdmin()
     ? <NoAccess guest={isGuest()} />
@@ -62,7 +61,6 @@ export function Onboarding({
           setPhase("running");
         }}
         canSkip={canSkip}
-        onCancel={onCancel}
       />
     ) : (
       <Backfilling product={product} onDone={onDone}
@@ -73,13 +71,13 @@ export function Onboarding({
     <>
       <div
         className="el-onboarding-scrim"
-        onClick={phase === "form" ? onClose : undefined}
         aria-hidden="true"
         style={{ position: "fixed", inset: 0, background: "var(--el-scrim)", zIndex: 40 }}
       />
       <div
         className="el-onboarding-dialog"
         ref={ref}
+        onClick={event => { if (event.target === event.currentTarget && phase === "form") onClose(); }}
         role="dialog"
         aria-modal="true"
         aria-label="Add a product"
@@ -96,10 +94,11 @@ export function Onboarding({
           maxHeight: "calc(100dvh - 48px)", overflowY: "auto", boxShadow: "var(--el-e4)",
         }}>
           {/* The X. Onboarding is never mandatory. */}
-          <button onClick={onClose} aria-label="Close" className="pub-close"
+          <button onClick={dismiss} aria-label="Close" className="pub-close"
             style={{ position: "absolute", top: 16, right: 16 }}>
             <Icon name="close" size={16} />
           </button>
+          {phase === "running" && <SetupProgress step={3} />}
           {body}
         </div>
       </div>
@@ -107,13 +106,23 @@ export function Onboarding({
   );
 }
 
-/** Logo, a quiet label, then the serif headline — every phase opens the same way. */
+const STAGES = ["Stores", "GitHub", "Other", "First read"];
+function SetupProgress({step, onBack}: {step:number; onBack?:(step:number)=>void}) {
+  return <header className="setup-progress">
+    <div>[ Add product // Step 0{step+1} of 04 ]</div>
+    <ol aria-label="Setup progress">
+      {STAGES.map((label,i) => <li key={label} aria-current={i===step?"step":undefined}>
+        {i<step && onBack
+          ? <button type="button" onClick={()=>onBack(i)}>0{i+1} {label}</button>
+          : <span>0{i+1} {label}</span>}
+      </li>)}
+    </ol>
+  </header>;
+}
+
 function Heading({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="pub-run__head">
-      <div style={{ display: "flex", alignItems: "center", gap: 10, color: "var(--el-muted)", fontSize: 14 }}>
-        <Logo size={24} decorative /> Add a product
-      </div>
       <SerifHeadline as="h1" size="card" style={{ paddingRight: 40 }}>{title}</SerifHeadline>
       {children && <p className="pub-run__lede">{children}</p>}
     </div>
@@ -181,9 +190,9 @@ function packageFrom(raw: string): string {
   }
 }
 
-const QUESTIONS = ["Where do people review your app?", "Is the code on GitHub?", "Anywhere else people talk about it?"];
+const QUESTIONS = ["Connect your app store listings", "Connect your GitHub repository", "Other sources & product name"];
 
-function OnboardForm({ onStarted, canSkip, onCancel }: { onStarted: (product: string, productId: number) => void; canSkip: boolean; onCancel: () => void }) {
+function OnboardForm({ onStarted, canSkip }: { onStarted: (product: string, productId: number) => void; canSkip: boolean }) {
   const [step, setStep] = useState(0);
   const [store, setStore] = useState("");
   const [repo, setRepo] = useState("");
@@ -196,6 +205,7 @@ function OnboardForm({ onStarted, canSkip, onCancel }: { onStarted: (product: st
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const admin = isAdmin();
+  const phone = useMediaQuery("(max-width: 640px)");
   const pkg = packageFrom(store);
   // Look before you leap: the listing / repo behind what was typed, so a typo
   // shows up as "that's not my app" before a 90-day backfill starts.
@@ -234,6 +244,7 @@ function OnboardForm({ onStarted, canSkip, onCancel }: { onStarted: (product: st
   };
 
   const next = () => {
+    if (busy) return;
     const p = problem(step);
     if (p) { setError(p); return; }
     if (step < 2) go(step + 1); else void submit();
@@ -266,56 +277,56 @@ function OnboardForm({ onStarted, canSkip, onCancel }: { onStarted: (product: st
     }
   };
 
+  const selection = (value: string, preview: PreviewState) => !value.trim() ? "+ Add"
+    : preview.loading ? "Checking…" : preview.data?.ok ? "✓ Found" : preview.data ? "Check entry" : "Entered";
+  const storeChoice = (label: string, value: string, preview: PreviewState, field: ReactNode) => phone ?
+    <details className="source-choice">
+      <summary>{label}<span className={preview.data?.ok ? "found" : ""}>{selection(value,preview)}</span></summary>
+      {field}
+    </details> : field;
+
   const onEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") { e.preventDefault(); next(); }
+    if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); next(); }
   };
 
   return (
     <div className="pub-run">
-      <Heading title="Point EchoLens at your app">
-        Three quick questions. Answer whichever apply: one source is enough.
-      </Heading>
-
-      <div className="pub-progress" aria-label={`Question ${step + 1} of 3`}>
-        <span className="pub-progress__bars" aria-hidden>
-          {[0, 1, 2].map((i) => <span key={i} className={i <= step ? "is-done" : ""} />)}
-        </span>
-        <span>STEP {step + 1} OF 3</span>
-      </div>
-
+      <SetupProgress step={step} onBack={busy ? undefined : go} />
       <form className="pub-question" noValidate onSubmit={(e) => { e.preventDefault(); next(); }}>
         <h2 ref={titleRef} tabIndex={-1} className="pub-question__title" style={{ outline: "none" }}>
-          {QUESTIONS[step]}
+          {phone && step === 0 ? "Connect your app" : QUESTIONS[step]}
         </h2>
 
         {step === 0 && (
           <>
-            <Field label="Play Store link or package"
-              hint="Paste the link to your app's store page, or the package name after id= (for example com.spotify.music).">
-              <input autoFocus className="pub-input" value={store} onChange={(e) => { setStore(e.target.value); setError(null); }}
-                onKeyDown={onEnter} placeholder="https://play.google.com/store/apps/details?id=…"
-                aria-invalid={!!error} spellCheck={false} autoCapitalize="off" />
-              {pkg && pkg !== store.trim() && (
-                <span className="pub-field__hint">Package: <code>{pkg}</code></span>
-              )}
-              <PreviewLine state={pkgPreview} />
-            </Field>
-            <Field label="App Store link or ID" hint="The link to your app's App Store page, or the number after id in it.">
-              <input className="pub-input" value={additional.app_store} placeholder="https://apps.apple.com/… or 324684580"
+            {phone && <p className="pub-field__hint">Choose a listing to check its address, or continue with a repository. You can add more sources later.</p>}
+            {storeChoice("Apple App Store",additional.app_store,appPreview,<Field label="Apple App Store URL or ID">
+              <input autoFocus={!phone} className="pub-input" value={additional.app_store} placeholder="https://apps.apple.com/… or 324684580"
                 onKeyDown={onEnter} spellCheck={false} autoCapitalize="off"
                 onChange={(e) => { setAdditional((current) => ({ ...current, app_store: e.target.value })); setError(null); }} />
               <PreviewLine state={appPreview} />
-            </Field>
-            <span className="pub-field__hint">Fill in one, both, or neither. Not in an app store? Skip this: GitHub, Hacker News or Stack Overflow work on their own.</span>
+            </Field>)}
+            {storeChoice("Google Play",store,pkgPreview,<Field label="Google Play package ID or URL">
+              <input className="pub-input" value={store} onChange={(e) => { setStore(e.target.value); setError(null); }}
+                onKeyDown={onEnter} placeholder="com.example.app or https://play.google.com/…"
+                aria-invalid={!!error} spellCheck={false} autoCapitalize="off" />
+              {pkg && pkg !== store.trim() && (
+                <span className="pub-field__hint">Package · <code>{pkg}</code></span>
+              )}
+              <PreviewLine state={pkgPreview} />
+            </Field>)}
+            {phone ? <button type="button" className="source-link" onClick={next}>
+                GitHub repository <span>{repo.trim() ? "Review" : "Next step"} →</span>
+              </button> : <span className="pub-field__hint">Skip both fields if you use GitHub, Hacker News or Stack Overflow.</span>}
           </>
         )}
 
         {step === 1 && (
           <>
-            <Field label="GitHub repo (optional)"
+            <Field label="GitHub repository URL or owner/repo"
               hint="Issues and releases let EchoLens connect complaints to the code that shipped.">
               <input autoFocus className="pub-input" value={repo} onChange={(e) => { setRepo(e.target.value); setError(null); }}
-                onKeyDown={onEnter} placeholder="e.g. signalapp/Signal-Android" spellCheck={false} autoCapitalize="off" />
+                onKeyDown={onEnter} placeholder="owner/repository" spellCheck={false} autoCapitalize="off" />
               <PreviewLine state={repoPreview} />
             </Field>
             {repo.trim() && (
@@ -346,15 +357,15 @@ function OnboardForm({ onStarted, canSkip, onCancel }: { onStarted: (product: st
             <div className="pub-grid2">
               <Field label="Hacker News search" hint="Optional">
                 <input className="pub-input" value={additional.hacker_news} placeholder="your product or company name" onKeyDown={onEnter}
-                  onChange={(e) => setAdditional((current) => ({ ...current, hacker_news: e.target.value }))} />
+                  onChange={(e) => setAdditional((current) => ({ ...current, hacker_news: e.target.value }))} onInput={()=>setError(null)} />
               </Field>
               <Field label="Stack Overflow tag" hint="Optional">
                 <input className="pub-input" value={additional.stack_overflow} placeholder="e.g. your-product" onKeyDown={onEnter}
-                  onChange={(e) => setAdditional((current) => ({ ...current, stack_overflow: e.target.value }))} />
+                  onChange={(e) => setAdditional((current) => ({ ...current, stack_overflow: e.target.value }))} onInput={()=>setError(null)} />
               </Field>
             </div>
-            <span className="pub-field__hint">Chrome Web Store reviews aren't available right now — Google stopped sharing them. You can import them as a CSV from Sources later.</span>
-            <Field label="What should we call it?"
+            <span className="pub-field__hint">You can import reviews from a spreadsheet later in Sources.</span>
+            <Field label="Product name"
               hint={defaultName ? `Optional: defaults to ${defaultName}.` : "Needed: there's no store listing or repo to take a name from."}>
               <input className="pub-input" value={name} onChange={(e) => { setName(e.target.value); setError(null); }} onKeyDown={onEnter}
                 placeholder={defaultName || "e.g. Spotify"} aria-invalid={!!error && !name.trim() && !defaultName} />
@@ -365,20 +376,14 @@ function OnboardForm({ onStarted, canSkip, onCancel }: { onStarted: (product: st
         {error && <div role="alert" className="pub-error">{error}</div>}
 
         <div className="pub-run__nav">
-          <Button type="submit" variant="primary" className="pub-btn" loading={busy} disabled={!admin}
-            title={admin ? undefined : "You need admin access to connect a product."}>
-            {step === 2 ? (busy ? "Starting…" : "Start reading reviews")
-              : step === 1 && !repo.trim() ? "Skip — no GitHub"
-              : step === 0 && !pkg && !additional.app_store.trim() ? "Skip — not in an app store" : "Next"}
+          {step > 0 && <Button type="button" variant="ghost" className="pub-btn" onClick={() => go(step - 1)} disabled={busy}>← Back</Button>}
+          {canSkip && step===0 && <Button type="button" variant="ghost" className="pub-btn" disabled={busy}
+            onClick={()=>{setStore("");setAdditional(current=>({...current,app_store:""}));go(1);}}>Skip stores</Button>}
+          {step===1 && <Button type="button" variant="quiet" className="pub-btn" disabled={busy}
+            onClick={()=>{setRepo("");go(2);}}>Skip GitHub</Button>}
+          <Button type="submit" variant="primary" className="pub-btn" loading={busy} disabled={!admin}>
+            {step===2 ? (busy ? "Starting…" : "Start reading reviews →") : step===1 ? "Continue →" : "Continue to GitHub →"}
           </Button>
-          {step > 0 && (
-            <Button type="button" variant="ghost" className="pub-btn" onClick={() => go(step - 1)} disabled={busy}>
-              Back
-            </Button>
-          )}
-          {canSkip && step === 0 && (
-            <Button type="button" variant="quiet" onClick={onCancel}>Cancel</Button>
-          )}
           {!admin && <span className="pub-field__hint">You need admin access to connect a product.</span>}
         </div>
       </form>
@@ -576,10 +581,10 @@ function Backfilling({ product, onDone, onReviewSignals, onManageSources }: {
 
   // Still said "Reading Bitwarden's reviews" on the finished screen.
   const heading = (done = false) => done
-    ? <Heading title={`${product} is ready`}>
-        Every source has been read once. EchoLens keeps reading them on its own from now on.
+    ? <Heading title="First results ready">
+        {product} · The first read has finished. Check the results and source status below.
       </Heading>
-    : <Heading title={`Reading ${product}'s reviews`}>
+    : <Heading title={`Reading initial feedback · ${product}`}>
         EchoLens is checking each source and learning what normal looks like. You can go to Today while it runs.
       </Heading>;
 
@@ -806,6 +811,7 @@ function Backfilling({ product, onDone, onReviewSignals, onManageSources }: {
           </>
         )}
 
+        {ready && hasReviews && <SnapshotView snap={snap} />}
         {ready && status.product_id != null && (
           <FirstFindings productId={status.product_id} onOpenProblems={onReviewSignals} onFallback={findingsFallback} />
         )}
@@ -822,7 +828,8 @@ function Backfilling({ product, onDone, onReviewSignals, onManageSources }: {
           </div>
         )}
 
-        {hasReviews ? <SnapshotView snap={snap} /> : emptyNotice}
+        {!ready && hasReviews && <SnapshotView snap={snap} />}
+        {!hasReviews && emptyNotice}
 
         {/* data-quality disclosures */}
         {(snap.data_quality.note || snap.data_quality.non_english_note) && (
@@ -846,7 +853,7 @@ function Backfilling({ product, onDone, onReviewSignals, onManageSources }: {
 
         {ready && (
           <div className="pub-run__nav">
-            <Button variant="primary" className="pub-btn" onClick={onDone}>Go to Today</Button>
+            <Button variant="primary" className="pub-btn" onClick={onDone}>Continue to Today →</Button>
             {found > 0 && (
               <Button variant="ghost" className="pub-btn" onClick={onReviewSignals}>
                 Review {found} {plural(found, "spike")}

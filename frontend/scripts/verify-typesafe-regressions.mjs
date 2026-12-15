@@ -180,11 +180,13 @@ test("sending a plan stops if sign-in changes while its save finishes", async ()
   const pending=deferred();let generation=0,sends=0;
   const h=harness("../src/screens/plan/PlanExport.tsx",{
     "../../api":{getActiveProduct:()=>1,getSessionGeneration:()=>generation,canReview:()=>true,isGuest:()=>false,api:{exportPlan:async()=>{sends++;return {results:[]};}}},
-    "../../hooks":{useAsync:()=>({data:{trackers:[{id:"github",configured:true}]},loading:false})},"../../nav":{formatRoute:()=>""},"../../ui":ui,
+    "../../hooks":{useAsync:()=>({data:{trackers:[{id:"github",configured:true}]},loading:false}),useDialog:()=>({current:null})},"../../nav":{formatRoute:()=>""},"../../ui":ui,
   });
-  const render=()=>h.exports.PlanExport({kind:"bugs",count:1,flush:()=>pending.promise});
-  nodes(h.render(render)).find(n=>n.type==="Button"&&n.props.children==="Send the plan to…").props.onClick();
-  nodes(h.render(render)).find(n=>n.type==="Button"&&n.props.children==="GitHub Issues").props.onClick();
+  const render=()=>h.exports.PlanExport({kind:"bugs",items:[{summary:"Fix sync crash",effort:{days:2}}],flush:()=>pending.promise});
+  const toggle=nodes(h.render(render)).find(n=>n.type==="Button"&&n.props["aria-expanded"]===false);
+  assert.ok(toggle && !toggle.props.disabled,"the export menu should open for a non-empty plan");
+  toggle.props.onClick();
+  nodes(h.render(render)).find(n=>n.type==="Button"&&n.props.variant==="primary"&&!n.props["aria-haspopup"]).props.onClick();
   generation++;pending.resolve(true);await flush();assert.equal(sends,0);
 });
 

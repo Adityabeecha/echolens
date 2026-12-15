@@ -41,7 +41,7 @@ export function preview(plan: QuarterPlan, draft: Draft) {
   let used=proposed.reduce((n,i)=>n+i.effort.days,0);
   for(const item of items) if(!excluded.has(keyOf(item)) && !pins.includes(keyOf(item)) && used+item.effort.days<=draft.capacity_days){ proposed.push(item); used+=item.effort.days; }
   const selected=new Set(proposed.map(keyOf));
-  return { ...plan, proposed, deferred:items.filter(i=>!selected.has(keyOf(i))), capacity_days:draft.capacity_days,
+  return { ...plan, ranked:items, proposed, deferred:items.filter(i=>!selected.has(keyOf(i))), capacity_days:draft.capacity_days,
     committed_days:Math.round(used*10)/10, projected_stars:Math.round(proposed.reduce((n,i)=>n+i.projected.stars,0)*100)/100,
     unknown_effort:items.filter(i=>!i.effort.known).length,
     complaints:proposed.reduce((n,i)=>n+(i.kind === "request" ? 0 : i.volume),0),

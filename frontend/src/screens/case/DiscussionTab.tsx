@@ -1,14 +1,21 @@
+import type { ProductDecision } from "../../api";
 import { useState } from "react";
 import { CommentNode, api, canReview } from "../../api";
 import { useAsync } from "../../hooks";
-import { C, MEASURE, R, S, T, mono, sans } from "../../theme";
-import { Centered, EmptyState, ErrorState, Label } from "../../ui";
-import { Icon } from "../../components/Icon";
+import { Button, Centered, EmptyState, ErrorState } from "../../ui";
 
-// The discussion on one case. Anyone who can read the case can read the thread;
-// posting needs a reviewer, because a comment on a review thread has to be
-// attributable to a real person.
-export function DiscussionTab({ caseId }: { caseId: number }) {
+function initialsOf(name: string): string {
+  const parts = (name || "?").trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return (parts[0]?.slice(0, 2) || "?").toUpperCase();
+}
+
+/**
+ * The discussion on one case (reference 34-discussion).
+ * Anyone who can read the case can read the thread; posting requires reviewer
+ * permission so comments remain attributable to a real person.
+ */
+export function DiscussionTab({ caseId, decision }: { caseId: number; decision?: ProductDecision | null }) {
   const { data, loading, error, reload } = useAsync(() => api.comments(caseId), [caseId]);
   const [draft, setDraft] = useState("");
   const [replyTo, setReplyTo] = useState<number | null>(null);
@@ -37,73 +44,76 @@ export function DiscussionTab({ caseId }: { caseId: number }) {
   if (error) return <ErrorState title="Couldn't load the discussion" onRetry={reload} />;
 
   const comments = data?.comments ?? [];
+  const totalCount = comments.reduce((n, c) => n + 1 + c.replies.length, 0);
+  const participants = new Set<string>();
+  comments.forEach((c) => {
+    participants.add(c.author);
+    c.replies.forEach((r) => participants.add(r.author));
+  });
 
   return (
-    <div style={{ padding: `${S[5]} ${S[6]}`, maxWidth: MEASURE }}>
-      <Label style={{ marginBottom: S[3] }}>
-        DISCUSSION{comments.length ? ` · ${comments.length}` : ""}
-      </Label>
+    <div className="disc-wrap">
+      <header className="disc-head">
+        <strong>
+          05 // TEAM DISCUSSION · {totalCount} {totalCount === 1 ? "COMMENT" : "COMMENTS"}
+          {participants.size > 0 ? ` · ${participants.size} ${participants.size === 1 ? "REVIEWER" : "REVIEWERS"}` : ""}
+        </strong>
+        <span className="disc-head__tag">[ {mayPost ? "REVIEWER ACCESS" : "READ-ONLY"} ]</span>
+      </header>
 
-      {comments.length === 0 && (
-        <EmptyState
-          title="No discussion yet"
-          body={mayPost
-            ? "Add a comment to record what you think of this conclusion. Mention a teammate with @their-name to pull them in."
-            : "Nobody has commented on this problem yet."}
-        />
-      )}
+      {decision && <aside className="sample-strip">
+        <span>[ Decision // {decision.decision.replaceAll("_"," ")} ]</span>
+        <span>{decision.reason}</span>
+        {decision.revisit_by && <time>Revisit {decision.revisit_by.slice(0,10)}</time>}
+      </aside>}
 
-      <div style={{ display: "flex", flexDirection: "column", gap: S[4] }}>
-        {comments.map((c) => (
-          <Thread key={c.id} node={c} onReply={mayPost ? setReplyTo : undefined}
-            activeReply={replyTo} />
-        ))}
+      <div className="disc-feed">
+        {comments.length === 0 ? (
+          <EmptyState
+            title="No discussion yet"
+            body={mayPost
+              ? "Add a comment to record what you think of this conclusion. Mention a teammate with @name to pull them in."
+              : "Nobody has commented on this problem yet."}
+          />
+        ) : (
+          comments.map((c) => (
+            <Thread key={c.id} node={c} onReply={mayPost ? setReplyTo : undefined} activeReply={replyTo} />
+          ))
+        )}
       </div>
 
       {mayPost ? (
-        <div style={{ marginTop: S[5], borderTop: `1px solid ${C.border}`, paddingTop: S[4] }}>
+        <div className="disc-composer">
           {replyTo != null && (
-            <div style={{ display: "flex", alignItems: "center", gap: S[2], marginBottom: S[2] }}>
-              <span style={{ fontSize: T.sm, color: C.muted }}>
-                Replying to comment #{replyTo}
-              </span>
-              <button onClick={() => setReplyTo(null)} className="el-btn el-btn--inline"
-                style={{ fontSize: T.sm, color: C.accent }}>
-                Cancel
-              </button>
+            <div className="disc-replying">
+              <span>REPLYING TO COMMENT #{replyTo}</span>
+              <button type="button" onClick={() => setReplyTo(null)}>Cancel</button>
             </div>
           )}
           <textarea
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            aria-label="Write a comment"
-            placeholder="What do you make of this conclusion? Use @name to mention someone."
-            rows={3}
-            style={{
-              width: "100%", background: C.bgRaised, border: `1px solid ${C.border3}`,
-              borderRadius: R.control, color: C.text, fontFamily: sans, fontSize: T.md,
-              padding: S[3], resize: "vertical"
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                e.preventDefault();
+                void submit();
+              }
             }}
+            aria-label="Write a comment"
+            placeholder="ADD COMMENT // USE @NAME TO MENTION A TEAMMATE…"
+            rows={3}
           />
-          {postError && (
-            <div style={{ color: C.bad, fontSize: T.sm, marginTop: S[2] }}>{postError}</div>
-          )}
-          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: S[2] }}>
-            <button onClick={submit} disabled={!draft.trim() || busy}
-              className="el-btn el-btn--primary"
-              style={{
-                borderRadius: R.control, padding: `${S[2]} ${S[4]}`, fontWeight: 600,
-                cursor: draft.trim() && !busy ? "pointer" : "not-allowed",
-                opacity: draft.trim() && !busy ? 1 : 0.5
-              }}>
-              {busy ? "Posting…" : "Comment"}
-            </button>
+          {postError && <div className="disc-error" role="alert">{postError}</div>}
+          <div className="disc-composer__bar">
+            <span className="disc-composer__hint">CTRL+ENTER TO POST · ATTRIBUTED TO YOUR ACCOUNT</span>
+            <Button variant="primary" size="sm" disabled={!draft.trim() || busy} loading={busy} onClick={submit}>
+              {busy ? "Posting…" : "[ Post comment → ]"}
+            </Button>
           </div>
         </div>
       ) : (
-        <div style={{ marginTop: S[5], borderTop: `1px solid ${C.border}`, paddingTop: S[4],
-                      fontSize: T.sm, color: C.muted }}>
-          Sign in as a reviewer to join the discussion.
+        <div className="disc-readonly">
+          READ-ONLY VIEW · Sign in as a reviewer to join the discussion.
         </div>
       )}
     </div>
@@ -116,13 +126,12 @@ function Thread({ node, onReply, activeReply }: {
   activeReply: number | null;
 }) {
   return (
-    <div>
+    <div className="disc-thread">
       <Bubble node={node} onReply={onReply} activeReply={activeReply} />
       {node.replies.length > 0 && (
-        <div style={{ marginLeft: S[5], marginTop: S[3], borderLeft: `2px solid ${C.border2}`,
-                      paddingLeft: S[4], display: "flex", flexDirection: "column", gap: S[3] }}>
+        <div className="disc-replies">
           {node.replies.map((r) => (
-            <Bubble key={r.id} node={r} activeReply={activeReply} />
+            <Bubble key={r.id} node={r} activeReply={activeReply} nested />
           ))}
         </div>
       )}
@@ -130,59 +139,38 @@ function Thread({ node, onReply, activeReply }: {
   );
 }
 
-function Bubble({ node, onReply, activeReply }: {
+function Bubble({ node, onReply, activeReply, nested = false }: {
   node: CommentNode;
   onReply?: (id: number) => void;
   activeReply?: number | null;
+  nested?: boolean;
 }) {
   const when = node.created_at
     ? new Date(node.created_at).toLocaleString(undefined,
         { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
     : "";
   return (
-    <div>
-      <div style={{ display: "flex", alignItems: "baseline", gap: S[2], marginBottom: S[1] }}>
-        <span style={{ fontFamily: mono, fontSize: T.sm, color: C.text3, fontWeight: 600 }}>
-          {node.author}
-        </span>
-        <span style={{ fontFamily: mono, fontSize: T.micro, color: C.faint }}>{when}</span>
-        {node.edited && (
-          <span style={{ fontSize: T.micro, color: C.faint }}>· edited</span>
+    <article className={`disc-card${nested ? " is-nested" : ""}${activeReply === node.id ? " is-target" : ""}`}>
+      <div className="disc-avatar" aria-hidden="true">{initialsOf(node.author)}</div>
+      <div className="disc-card__body">
+        <div className="disc-card__meta">
+          <strong>{node.author}</strong>
+          <span>· {when}</span>
+          {node.edited && <span>· edited</span>}
+        </div>
+        {node.deleted ? (
+          <p className="disc-card__deleted">This comment was deleted.</p>
+        ) : (
+          <p className="disc-card__text">{node.body}</p>
+        )}
+        {onReply && !node.deleted && (
+          <div className="disc-card__foot">
+            <button type="button" className="disc-reply-btn" onClick={() => onReply(node.id)}>
+              {activeReply === node.id ? "[ Replying… ]" : "[ Reply ]"}
+            </button>
+          </div>
         )}
       </div>
-      {node.deleted ? (
-        // The row stays so replies keep their anchor and the record of a
-        // conversation having happened is not quietly rewritten.
-        <div style={{ fontSize: T.base, color: C.faint, fontStyle: "italic" }}>
-          This comment was deleted.
-        </div>
-      ) : (
-        <div style={{ fontSize: T.md, color: C.text2, lineHeight: "var(--el-lh-normal)",
-                      whiteSpace: "pre-wrap" }}>
-          {renderMentions(node.body ?? "")}
-        </div>
-      )}
-      {onReply && !node.deleted && (
-        <button onClick={() => onReply(node.id)} className="el-btn el-btn--inline"
-          aria-label={`Reply to ${node.author}`}
-          style={{
-            marginTop: S[1], fontSize: T.sm,
-            color: activeReply === node.id ? C.accent : C.dim
-          }}>
-          <Icon name="reply" size={12} /> Reply
-        </button>
-      )}
-    </div>
-  );
-}
-
-// @handles are highlighted so a mention reads as one, without turning the body
-// into HTML — the text stays text.
-function renderMentions(body: string) {
-  const parts = body.split(/(@[A-Za-z0-9._%+-]+)/g);
-  return parts.map((p, i) =>
-    p.startsWith("@")
-      ? <span key={i} style={{ color: C.accent, fontWeight: 600 }}>{p}</span>
-      : <span key={i}>{p}</span>
+    </article>
   );
 }

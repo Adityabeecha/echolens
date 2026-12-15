@@ -39,7 +39,7 @@ function Parts({ theme: initialTheme }: { theme: ThemeMode }) {
   useEffect(() => applyTheme(theme), [theme]);
   const action = () => setNotice("Example action selected. This gallery never changes product data.");
   return <div className="design-parts">
-    <AppHeader screen="today" go={action} products={[product]} productId={1} onSwitchProduct={action}
+    <AppHeader onTour={() => {}} screen="today" go={action} products={[product]} productId={1} onSwitchProduct={action}
       onLogo={action} onAsk={action} askShortcut="⌘K" theme={theme} onThemeChange={setTheme} onLogout={action}
       onRunInvestigation={action} onImportCsv={action} />
     <main className="design-parts__body">

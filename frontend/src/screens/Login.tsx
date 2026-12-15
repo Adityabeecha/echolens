@@ -3,32 +3,24 @@ import { api, errorMessage, setGuest, setRole, startSession } from "../api";
 import { useAsync, useDialog } from "../hooks";
 import { Button } from "../ui";
 import { SerifHeadline } from "../components/casefile";
-import { LogoLockup } from "../components/Logo";
-import { Icon } from "../components/Icon";
+import { AccessFrame } from "./landing/AccessFrame";
 import { GoogleButton } from "../components/GoogleButton";
 import "./landing/public.css";
 
-/**
- * Sign in: a calm sheet over the landing page (right-hand panel on desktop,
- * bottom sheet on phones). One ink button, Google where the deployment has it,
- * and "Create the admin account" only while the server would accept one.
- *
- * `.el-login-form` is the sheet's scroll box and `.el-login-form-content` its
- * content: scripts/verify-login-overflow.mjs checks both at 390×320.
- */
-export function Login({ onAuthed, onClose, onExplore }: {
+export function Login({ themeToggle, onAuthed, onClose, onExplore }: {
+  themeToggle?: ReactNode;
   onAuthed: () => void;
   /** Back to the landing page underneath. Esc and the scrim do the same. */
   onClose: () => void;
   /** Into the read-only demo, when this deployment allows guests. */
   onExplore?: () => void;
 }) {
-  const [mode, setMode] = useState<"login" | "signup" | "forgot" | "request">("login");
+  const [mode, setMode] = useState<"login" | "signup" | "forgot" | "request">(new URLSearchParams(location.search).has("forgot") ? "forgot" : "login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [app, setApp] = useState("");
   const [note, setNote] = useState("");
-  // The server's answer after "Email me a link" / "Request access".
+  // The server's answer after "Send reset link →" / "Request access".
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -103,6 +95,8 @@ export function Login({ onAuthed, onClose, onExplore }: {
   };
 
   const go = (next: typeof mode) => {
+    if (busy) return;
+    setPassword("");
     setMode(next);
     setError(null);
     setNotice(null);
@@ -110,18 +104,14 @@ export function Login({ onAuthed, onClose, onExplore }: {
   const switchMode = () => go(signup ? "login" : "signup");
 
   return (
-    <>
-      <div className="pub-scrim" onClick={onClose} aria-hidden="true" />
-      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} className="pub-sheet el-login">
-        <div className="el-login-form">
-          <div className="el-login-form-content">
-            <div className="pub-sheet__head">
-              <LogoLockup size={26} />
-            </div>
-
+    <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} className="access-layer">
+      <AccessFrame themeToggle={themeToggle} onClose={onClose} demo={!!onExplore}
+        state={busy ? (request || forgot ? "SENDING" : signup ? "SAVING" : "CHECKING")
+          : notice ? "REQUESTED" : error ? "RETRY"
+          : signup ? "INIT ADMIN" : forgot ? "RECOVERY" : request ? "INVITE" : "READY"}>
             <SerifHeadline as="h2" size="card" id={titleId}>
-              {signup ? "Create the admin account" : forgot ? "Reset your password"
-                : request ? "Request access" : "Sign in"}
+              {signup ? "Initialize first administrator" : forgot ? "Reset your password"
+                : request ? "Request workspace access" : "Sign in to EchoLens"}
             </SerifHeadline>
             {/* Once the answer shows, the promise above it ("We'll email you…")
                 may no longer be true, so it goes. */}
@@ -130,7 +120,7 @@ export function Login({ onAuthed, onClose, onExplore }: {
                 ? "The first account runs this workspace. You can invite reviewers once you're in."
                 : forgot ? "We'll email you a link to choose a new one."
                 : request ? "EchoLens is in beta. Tell us who you are and we'll set up an account for you."
-                : "Pick up where you left off."}
+                : "Enter your credentials to access the workspace."}
             </p>}
 
             {notice ? (
@@ -140,8 +130,8 @@ export function Login({ onAuthed, onClose, onExplore }: {
               </>
             ) : (forgot || request) ? (
               <form className="pub-form" onSubmit={submit} noValidate>
-                <Field label="Email">
-                  <input className="pub-input" type="email" name="email" autoComplete="email" autoFocus
+                <Field label="Work email">
+                  <input data-initial-focus className="pub-input" type="email" name="email" autoComplete="email" autoFocus
                     value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com"
                     aria-invalid={!!error && !email.trim()} aria-describedby={error ? errorId : undefined} />
                 </Field>
@@ -159,29 +149,20 @@ export function Login({ onAuthed, onClose, onExplore }: {
                 )}
                 {error && <div id={errorId} role="alert" className="pub-error">{error}</div>}
                 <Button type="submit" variant="primary" loading={busy} className="pub-btn pub-btn--lg pub-wide">
-                  {busy ? "Sending…" : forgot ? "Email me a link" : "Request access"}
+                  {busy ? "Sending…" : forgot ? "Send reset link →" : "Request access →"}
                 </Button>
                 <button type="button" className="pub-text-btn" onClick={() => go("login")}>← Back to sign in</button>
               </form>
             ) : (<>
 
-            {googleId && !signup && (
-              <>
-                <div style={{ width: "100%" }}>
-                  <GoogleButton clientId={googleId} onCredential={signInWithGoogle} disabled={busy} />
-                </div>
-                <div className="pub-divider">OR WITH EMAIL</div>
-              </>
-            )}
-
             <form className="pub-form" onSubmit={submit} noValidate>
-              <Field label="Email">
-                <input className="pub-input" type="email" name="email" autoComplete="email"
+              <Field label="Work email">
+                <input data-initial-focus className="pub-input" type="email" name="email" autoComplete="email"
                   value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com"
                   aria-invalid={!!error && !email.trim()} aria-describedby={error ? errorId : undefined} />
               </Field>
               <Field label="Password" hint={signup ? "At least 10 characters." : undefined}
-                aside={!signup ? <button type="button" className="pub-text-btn" onClick={() => go("forgot")}>Forgot it?</button> : undefined}>
+                aside={!signup ? <button type="button" className="pub-text-btn" onClick={() => go("forgot")}>Forgot?</button> : undefined}>
                 <input className="pub-input" type="password" name="password"
                   autoComplete={signup ? "new-password" : "current-password"}
                   value={password} onChange={(e) => setPassword(e.target.value)}
@@ -193,53 +174,27 @@ export function Login({ onAuthed, onClose, onExplore }: {
 
               <Button type="submit" variant="primary" loading={busy} className="pub-btn pub-btn--lg pub-wide">
                 {busy ? (signup ? "Creating your account…" : "Signing in…")
-                  : signup ? "Create account and sign in" : "Sign in"}
+                  : signup ? "Initialize workspace →" : "Sign in →"}
               </Button>
             </form>
 
-            {/* People asked what an account means before they sign in. */}
-            {!signup && (
-              <p className="pub-sheet__note" style={{ margin: 0, fontSize: 13, lineHeight: 1.5, color: "var(--el-muted)" }}>
-                EchoLens is in beta. Accounts are set up by your workspace admin{googleId ? " or with an allowed Google account" : ""};
-                no card is needed, and AI spend is capped each month in Settings. No account yet?{" "}
-                <button type="button" className="pub-text-btn" style={{ display: "inline" }} onClick={() => go("request")}>
-                  Request access
-                </button>
-              </p>
-            )}
-
-            {signupOpen && (
-              <div className="pub-foot">
-                {signup ? "Already have an account? " : "Setting up EchoLens for the first time? "}
-                <button type="button" className="pub-text-btn" style={{ display: "inline" }} onClick={switchMode}>
-                  {signup ? "Sign in instead" : "Create the admin account"}
-                </button>
-              </div>
-            )}
-
-            {onExplore && !signup && (
-              <div className="pub-foot">
-                Just looking?{" "}
-                <button type="button" className="pub-text-btn" style={{ display: "inline" }} onClick={onExplore}>
-                  Explore the live demo
-                </button>
-                {" "}— read-only, every screen.
-              </div>
-            )}
-            <div className="pub-foot pub-foot--legal">
-              <a href="/privacy">Privacy policy</a>
-              <span aria-hidden="true">·</span>
-              <a href="/terms">Terms of service</a>
+            {googleId && !signup && <>
+              <div className="pub-divider">OR</div>
+              <GoogleButton clientId={googleId} onCredential={signInWithGoogle} disabled={busy} />
+            </>}
+            <div className="access-links">
+              {onExplore && !signup && <button type="button" onClick={onExplore}>Explore read-only live demo</button>}
+              {!signup && <button type="button" onClick={() => go("request")}>Request access</button>}
+              <a href="/security">Security</a>
+              <a href="/privacy">Privacy</a>
+              <a href="/terms">Terms</a>
+              {signupOpen && <button type="button" onClick={switchMode}>
+                {signup ? "Back to sign in" : "Create the admin account"}
+              </button>}
             </div>
             </>)}
-          </div>
-        </div>
-        {/* Last in the DOM so focus opens on the first field, not on Close. */}
-        <button type="button" className="pub-close pub-sheet__close" onClick={onClose} aria-label="Close sign-in">
-          <Icon name="close" size={16} />
-        </button>
-      </div>
-    </>
+      </AccessFrame>
+    </div>
   );
 }
 

@@ -140,9 +140,16 @@ def apply_overrides(items: list[dict], overrides: dict[str, ThemeOverride]) -> l
             if v not in quotes:
                 quotes.append(v)
         target["verbatims"] = quotes[:5]
-        if isinstance(target.get("intents"), dict) and isinstance(t.get("intents"), dict):
-            target["intents"] = {k: target["intents"].get(k, 0) + t["intents"].get(k, 0)
-                                 for k in set(target["intents"]) | set(t["intents"])}
+        for field in ("intents", "source_counts"):
+            if isinstance(target.get(field), dict) and isinstance(t.get(field), dict):
+                target[field] = {k: target[field].get(k, 0) + t[field].get(k, 0)
+                                 for k in set(target[field]) | set(t[field])}
+            elif field == "source_counts":
+                target.pop(field, None)  # Don't imply full coverage from a partial cache.
+        for field, choose in (("first_seen", min), ("last_seen", max)):
+            dates = [row[field] for row in (target, t) if row.get(field)]
+            if dates:
+                target[field] = choose(dates)
         target.setdefault("merged_from", []).append(t["slug"])
         dropped.add(t["slug"])
 

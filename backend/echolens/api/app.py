@@ -438,7 +438,9 @@ def _finding_extras(session, finding, recs, status: str, watch) -> dict:
                "baseline_rate": watch.baseline_rate, "post_rate": watch.post_rate,
                "fixed_in_version": watch.fixed_in_version,
                "shipped_at": aware_utc(watch.shipped_at).isoformat() if watch.shipped_at else None,
-               "shipped_note": watch.shipped_note}
+               "shipped_note": watch.shipped_note,
+               "fix_date": aware_utc(watch.fix_date).isoformat() if watch.fix_date else None,
+               "window_days": watch.window_days}
         if watch.status in ("issue_open", "watching") and not watch.fixed_in_version:
             fix["version_hint"] = True   # UI nudges: set the version so the window starts at release
         if watch.fixed_in_version and watch.status in ("issue_open", "waiting_for_release"):
@@ -2087,7 +2089,8 @@ def feed_candidates(request: Request, product_id: int | None = None,
             "statement": r["statement"], "phrase": r.get("phrase"),
             "count": r["count"], "verbatims": r["verbatims"], "trend": r["trend"],
             "label_source": r["label_source"], "avg_rating": r.get("avg_rating"),
-            "first_seen": r.get("first_seen"), "intents": r.get("intents"),
+            "first_seen": r.get("first_seen"), "last_seen": r.get("last_seen"),
+            "source_counts": r.get("source_counts"), "intents": r.get("intents"),
             "existing": None,
         } for r in req.get("requests", [])]
         # Corrections people made (rename / merge / mute) go on LAST — after

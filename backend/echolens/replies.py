@@ -56,12 +56,17 @@ def looks_non_english(text: str) -> bool:
 
 
 def _topic(finding: Finding, terms: list[str]) -> str:
-    """A short noun phrase for the problem, lifted from the finding summary."""
+    """A short customer-facing noun phrase for the problem, lifted from the
+    finding summary. Preserves decimal version numbers and percentages
+    (v3.2, v3.2.0, v3.2.1, 20.3%) while splitting on sentence-ending periods."""
     summary = (finding.summary or (finding.json or {}).get("summary", "") or "").strip()
     if summary:
-        first = re.split(r"[.;:\n]| — | - ", summary)[0].strip()
-        if first:
-            return (first[:60].rsplit(" ", 1)[0] if len(first) > 60 else first).rstrip(",")
+        first = re.split(r"\.(?!\d)|[!?…;:\n]| — | - ", summary)[0].strip()
+        if len(first) >= 8:
+            trimmed = (first[:60].rsplit(" ", 1)[0] if len(first) > 60 else first).rstrip(",")
+            if trimmed.startswith("The "):
+                trimmed = "the " + trimmed[4:]
+            return trimmed
     return " ".join(terms[:2]) or "the issue you reported"
 
 
@@ -117,24 +122,61 @@ def affected_reviews(session: Session, finding: Finding, watch: FixWatch | None,
 
 # ── drafts ────────────────────────────────────────────────────────────
 
-def draft_reply(topic: str, fixed_version: str | None, fix_confirmed: bool) -> str:
-    """Short, polite, non-promissory. Never claims more than we know: a fix is
-    described as shipped only when a version is known, as confirmed only when
-    verification confirmed it."""
-    topic = topic.strip().rstrip(".")
-    if fixed_version and fix_confirmed:
-        body = (f"Thanks for flagging {topic} — v{fixed_version} fixes it. "
-                "Please update to the latest version, and if you still see it, reply here.")
-    elif fixed_version:
-        body = (f"Thanks for flagging {topic} — v{fixed_version} includes a change aimed at it. "
-                "Please update, and if you still see it, reply here.")
-    elif fix_confirmed:
-        body = (f"Thanks for flagging {topic} — a recent update fixes it. "
-                "Please update to the latest version, and if you still see it, reply here.")
+def _report_subject(topic: str) -> str | None:
+    """Keep a recognized symptom, never an internal finding or its instructions."""
+    if not topic or len(topic) > 60 or "%" in topic:
+        return None
+    text = topic.lower().strip()
+    if re.search(r"\b(no|never|without|unrelated|not)\b", text):
+        return None
+    if re.search(r"\bcrash(?:es|ed|ing)?\b", text):
+        subject = "the crash"
+        # Retain short, recognizable user actions, not arbitrary summary prose.
+        action = re.search(
+            r"\b(opening|playing|editing|saving|uploading|sharing|downloading) "
+            r"((?:large |small )?(?:4k |hd )?(?:videos?|images?|files?|photos?|messages?|documents?))\b",
+            text,
+        )
+        if action:
+            subject += " when " + action.group().replace("4k", "4K").replace("hd ", "HD ")
+        else:
+            feature = re.search(r"\b(?:the )?(gallery|camera|editor|viewer|player|app)\b", text)
+            if feature and feature[1] != "app":
+                subject = f"the {feature[1]} crash"
+            trigger = re.search(r"\b(on launch|at startup|(?:after|during) (?:uploads?|downloads?|sync|sign-in))\b", text)
+            if trigger:
+                subject += " " + trigger.group()
+    elif "battery drain" in text:
+        subject = "the battery drain"
+    elif re.search(r"\bfreez(?:e|es|ing)\b", text):
+        subject = "the app freezing"
+    elif re.search(r"\bsync (?:error|failure|issue|problem|delay)\b", text):
+        subject = "the sync problem"
     else:
-        body = (f"Thanks for flagging {topic}. We've looked into it and are working on it. "
-                "If you can, reply here with your app version and what you were doing when it happened.")
-    return body[:REPLY_MAX_CHARS]
+        return None
+    versions = set(re.findall(r"\bv\d+(?:\.\d+)+\b", text))
+    if len(versions) == 1:
+        subject += " in " + next(iter(versions))
+    return subject
+
+
+def draft_reply(topic: str, fixed_version: str | None, fix_confirmed: bool) -> str:
+    """Acknowledge the report without promising work, timing or a fix."""
+    subject = _report_subject(topic)
+    intro = f"Thanks for reporting {subject}." if subject else "Thanks for letting us know."
+    version = (fixed_version or "").strip().lstrip("vV")
+    if not re.fullmatch(r"\d[\w.+-]{0,39}", version):
+        version = ""
+    if fix_confirmed:
+        release = f"v{version}" if version else "a recent update"
+        status = f"We verified a fix in {release}."
+    elif version:
+        status = f"We made a change in v{version} that may help."
+    else:
+        details = "" if subject and re.search(r"\bv\d+\.", subject) else "your app version, "
+        return (f"{intro} Could you tell us {details}which device you used "
+                "and what you were doing when it happened?")
+    return f"{intro} {status} Please update the app and reply here if this happens again."
 
 
 def _reword(llm, base: str, review_text: str) -> str:

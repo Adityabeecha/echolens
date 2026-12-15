@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DemoRefreshedError, Evidence, Investigation, api, errorMessage } from "../api";
 import { CaseTab, currentLocation, formatRoute, parseRoute } from "../nav";
+import { ReplyPanel } from "./case/ReplyPanel";
+import { FixReview } from "./case/FixReview";
 import { Centered, ErrorState } from "../ui";
 import { Button } from "../ui";
 import { CitationLetter, LiveDot, PillTabs, ReasonRow, SerifHeadline, Stamp } from "../components/casefile";
@@ -22,6 +24,8 @@ import "./case/case.css";
 interface Props {
   caseId: number;
   tab: CaseTab;
+  repliesMode?: boolean;
+  onSetRepliesMode?: (open: boolean) => void;
   productName: string | null;
   onTab: (tab: CaseTab) => void;
   onBack: () => void;
@@ -32,25 +36,13 @@ interface Props {
   onGoPatterns: () => void;
 }
 
-/** Below the fold: the pill tabs, and the URL tab each one keeps alive. */
-type Lower = "steps" | "discussion" | "history" | "more";
-const LOWER_TO_ROUTE: Record<Lower, CaseTab> = { steps: "trace", discussion: "discussion", history: "history", more: "engineering" };
-const ROUTE_TO_LOWER: Partial<Record<CaseTab, Lower>> = { trace: "steps", discussion: "discussion", history: "history", engineering: "more" };
-
-/** Wide enough for the story and the exhibits rail side by side. */
-const RAIL_QUERY = "(min-width: 1024px)";
+const RAIL_QUERY = "(min-width: 768px)";
 
 type Lit = { kind: "ex"; id: string } | { kind: "reason"; id: string } | null;
 
-/**
- * One problem, as a case file (design/approved/case.html): the verdict, what
- * happened with lettered proof, why we're sure, what to do next, and the
- * exhibits beside it. Letters, reasons and exhibits light each other up.
- * Everything else — every step, discussion, history, and the rest — sits in
- * quiet tabs below, each still reachable by its old URL (/trace, /history…).
- */
+/** One route per investigation panel, with a shared action bar. */
 export function CaseDetail({
-  caseId, tab, productName, onTab, onBack, backLabel, onOpenCase, onReviewed, onGoCalibration, onGoPatterns,
+  caseId, tab, repliesMode = false, onSetRepliesMode, productName, onTab, onBack, backLabel, onOpenCase, onReviewed, onGoCalibration, onGoPatterns,
 }: Props) {
   const [inv, setInv] = useState<Investigation | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -124,39 +116,15 @@ export function CaseDetail({
   // rating fall (−0.89★) where Today said this problem costs −0.23★.
   const measured = useAsync(() => api.overview(caseId).then((o) => o.focus ?? null), [caseId, proofKey]);
   const wide = useMediaQuery(RAIL_QUERY);
+  const phone = useMediaQuery("(max-width: 767px)");
   const [lit, setLit] = useState<Lit>(null);
   const [issueOpen, setIssueOpen] = useState(false);
   const [shipOpen, setShipOpen] = useState(false);
   const [detail, setDetail] = useState<Evidence | null>(null);
   const [railSheet, setRailSheet] = useState(false);
-  const lower: Lower = ROUTE_TO_LOWER[tab] ?? "steps";
-  const lowerRef = useRef<HTMLElement | null>(null);
-  // The sticky exhibits rail sits just under the sticky header. The header
-  // wraps to two lines on narrower screens (and when it explains a disabled
-  // button), so a fixed offset let the rail's top slide underneath it.
   const screenRef = useRef<HTMLDivElement | null>(null);
-  const barRef = useRef<HTMLElement | null>(null);
-  useEffect(() => {
-    const bar = barRef.current, screen = screenRef.current;
-    if (!bar || !screen || typeof ResizeObserver === "undefined") return;
-    const set = () => screen.style.setProperty("--cv-bar-h", `${Math.ceil(bar.getBoundingClientRect().height)}px`);
-    set();
-    const ro = new ResizeObserver(set);
-    ro.observe(bar);
-    return () => ro.disconnect();
-  });
-  // A deep link to a lower tab (or /evidence) scrolls there once the case is in.
-  const jumped = useRef(false);
-  useEffect(() => {
-    if (jumped.current || !inv) return;
-    jumped.current = true;
-    if (tab in ROUTE_TO_LOWER && (inv.finding || tab !== "trace")) {
-      requestAnimationFrame(() => lowerRef.current?.scrollIntoView({ block: "start" }));
-    } else if (tab === "evidence") {
-      if (wide) requestAnimationFrame(() => document.querySelector(".cv-rail")?.scrollIntoView({ block: "start" }));
-      else setRailSheet(true);
-    }
-  }, [inv, tab, wide]);
+  const [challengeOpen, setChallengeOpen] = useState<"challenge" | "correction" | null>(null);
+  useEffect(() => { screenRef.current?.scrollTo({ top:0 }); }, [tab]);
 
   const built = useMemo(() => inv ? buildExhibits(inv, cites.data ?? null) : { exhibits: [], sentences: [] },
     [inv, cites.data]);
@@ -183,7 +151,7 @@ export function CaseDetail({
   const reasons = reasonsFor(inv, exhibits);
   const missing = hunch ? missingFor(inv, exhibits, cfg.data?.two_source.min_items ?? 2) : [];
   const unproven = notProven(inv);
-  const current: Lit = lit ?? (reasons[0] ? { kind: "reason", id: reasons[0].id } : null);
+  const current = lit;
   const litLetters = new Set(current?.kind === "ex" ? [current.id]
     : current?.kind === "reason" ? reasons.find((r) => r.id === current.id)?.letters ?? [] : []);
   const order = afterUpdate(inv, exhibits);
@@ -194,47 +162,68 @@ export function CaseDetail({
   const sharePct = measured.data?.one_star_share?.pct ?? null;
   const sure = f ? Math.round(f.confidence * 100) : null;
   const blocked = blockedReason(inv);
+  const checks = inv.guards ?? [];
+  const passed = checks.filter(g => g.status === "pass").length;
+  const fix = f?.fix;
+  const showRecoveryFirst = phone && fix?.status === "confirmed" && !blockedDraft;
+  const recovery = fix && <FixReview caseId={caseId} fix={fix} onEngineering={() => onTab("engineering")}
+    onReview={onSetRepliesMode && (() => onSetRepliesMode(true))} />;
+  const tabs: {id:CaseTab; label:string}[] = [
+    {id:"finding",label:"01 Finding"},
+    {id:"evidence",label:`02 Evidence (${exhibits.length})`},
+    {id:"trace",label:inv.status === "running" ? "03 Live trace" : "03 Trace"},
+    {id:"engineering",label:"04 Engineering"},
+    {id:"discussion",label:"05 Discussion"},
+    {id:"history",label:"06 History"},
+  ];
 
   const pickLetter = (letter: string) => {
     setLit({ kind: "ex", id: letter });
     if (!wide) setRailSheet(true);
+    else requestAnimationFrame(() => document.getElementById("case-exhibit-" + letter)?.scrollIntoView({block:"nearest"}));
   };
   const openDetails = (x: Exhibit) => setDetail(x.evidence);
   const openEvidence = (e: Evidence) => {
     const x = exhibits.find((y) => y.id === e.id);
-    if (x) pickLetter(x.letter); else setDetail(e);
+    if (x && tab === "finding") pickLetter(x.letter); else setDetail(e);
   };
   const onMerged = (id: number) => { onReviewed(); onOpenCase(id); };
 
   const rail = (inline: boolean) => (
     <ExhibitsRail inv={inv} exhibits={exhibits} lit={litLetters} onPick={(l) => setLit({ kind: "ex", id: l })}
-      onDetails={openDetails} onReload={load} className={inline ? "is-inline" : ""} heading={inline} />
+      onDetails={openDetails} onReload={load} className={inline ? tab === "evidence" ? "is-inline filterable" : "is-inline" : ""} heading={inline} />
   );
 
   return (
-    <div className="cv-screen" ref={screenRef}>
-      <header className="cv-bar" ref={barRef}>
-        <div className="cv-bar__inner">
+    <div className="cv-screen" ref={screenRef} data-investigation={caseId} data-citations-ready={!cites.loading && !cites.refreshing}>
+      <header className="cv-bar">
+        <div className={"cv-bar__inner" + (blocked ? " is-blocked" : "")}>
           <button type="button" className="cv-back" onClick={onBack}>← {backLabel}</button>
           <div className="cv-meta">
-            Problem #{inv.id}{productName ? ` · ${productName}` : ""}
+            Problem #{inv.id}<span className="cv-context">{productName ? ` · ${productName}` : ""}</span>
             {sure != null && !blockedDraft && (
               <> · <button type="button" onClick={onGoCalibration}
-                title="How well EchoLens's stated certainty has matched your verdicts">we're <b>{sure}% sure</b></button></>
+                title="How well EchoLens's stated certainty has matched your verdicts"><b>{sure}%</b> confidence</button></>
             )}
           </div>
           <DecisionChip decision={inv.product_decision} />
           <span className="cv-bar__spacer" />
           {/* Nothing to send or ship when the run never produced an answer. */}
           {!didntRun && <>
+            {f && f.status !== "challenged" && !blocked && <>
+              <Button onClick={() => setChallengeOpen("challenge")}>Challenge</Button>
+              {tab==="trace" && <Button onClick={() => setChallengeOpen("correction")}>Disagree</Button>}
+            </>}
             <Button variant="primary" disabled={!!blocked} title={blocked ?? undefined} onClick={() => setIssueOpen(true)}>
               Send to GitHub</Button>
-            <Button variant="ghost" disabled={!!blocked} title={blocked ?? undefined} onClick={() => setShipOpen(true)}>Fix shipped</Button>
+            <Button variant="ghost" disabled={!!blocked} title={blocked ?? undefined} onClick={() => setShipOpen(true)}>Mark shipped</Button>
           </>}
           {blocked && f && <span className="cv-why-disabled">{blocked}</span>}
         </div>
+        <PillTabs label="Case panels" panelId="case-panel" tabs={tabs} value={tab} onChange={onTab} />
       </header>
-
+      {challengeOpen && <VerdictActions inv={inv} onReload={load} onReviewed={onReviewed} onOpenCase={onOpenCase}
+        correction={challengeOpen === "correction"} onCloseChallenge={() => setChallengeOpen(null)} />}
       {error && (
         <div className="cv-banner" role="alert" style={{ maxWidth: 1136, margin: "12px auto 0" }}>
           Couldn't refresh this problem — {error}{" "}
@@ -242,10 +231,19 @@ export function CaseDetail({
         </div>
       )}
 
-      <main className="cv-main">
+      <div id="case-panel" role="tabpanel" aria-label={tab}>
+      {tab === "finding" && <main className="cv-main">
         <div className="cv-col">
+          {showRecoveryFirst && f && <>
+            {recovery}
+            <ReplyPanel findingId={f.id} initiallyOpen compact />
+          </>}
+          {checks.length > 0 && <details className={"case-gates" + (passed === checks.length ? " passed" : "")}>
+            <summary>{passed === checks.length ? "✓ " : ""}{passed}/{checks.length} honesty checks passed · Inspect checks</summary>
+            {checks.map(g => <div key={g.key}><b>[{g.status}] {g.label}</b> {g.detail}</div>)}
+          </details>}
           {blockedDraft && <div className="cv-eyebrow">Drafted, not proven — kept apart from the answer</div>}
-          <div className="cv-titlerow">
+          <div className="cv-titlerow" data-tour="finding">
             <SerifHeadline as="h1" size="case">{inv.title}</SerifHeadline>
             {didntRun ? <span className="cv-didnt-run">Didn't finish</span>
               : verdict === "live" ? <LiveDot label={inv.case_status === "queued" ? "WAITING" : "LIVE"} />
@@ -253,6 +251,13 @@ export function CaseDetail({
                   title={hunch ? "Hunch: not proven by two independent kinds of source yet" : undefined} />}
           </div>
 
+          {f && !blockedDraft && <div className="case-meters">
+            {!hunch && drag != null && drag > 0 && <div><strong>−{drag.toFixed(2)}★</strong>Estimated rating loss</div>}
+            {sharePct != null && <div><strong>{sharePct}% of 1★</strong>{measured.data?.one_star_share.matching} of {measured.data?.one_star_share.total} reviews</div>}
+            {sure != null && <div><strong>{sure}% confidence</strong><meter value={sure} min={0} max={100} aria-label="Confidence" /></div>}
+            <div><strong>{exhibits.length} {exhibits.length === 1 ? "exhibit" : "exhibits"}</strong>{order ? `${order.days} days after release` : "Evidence collected"}</div>
+          </div>}
+          {!showRecoveryFirst && recovery}
           {f?.needs_review && f.status !== "challenged" && (
             <div className="cv-banner"><b>Needs another look.</b> {f.needs_review.reason}</div>
           )}
@@ -276,15 +281,15 @@ export function CaseDetail({
               <h2 className="cv-label">What's happening</h2>
               <p className="cv-story">
                 {inv.status === "running" || inv.case_status === "queued"
-                  ? "EchoLens is looking into this now. Every step it takes appears below as it happens."
-                  : `${inv.case_why || "This ended without an answer."} Every step it took is below.`}
+                  ? "EchoLens is looking into this now. Follow each step on the Trace tab."
+                  : `${inv.case_why || "This ended without an answer."} Open Trace to see each step.`}
               </p>
               <ExtendCard inv={inv} onReload={load} />
             </section>
           ) : (
             <>
               <section className="cv-section" aria-labelledby="cv-what">
-                <h2 id="cv-what" className="cv-label">What happened <span>· tap a letter to see the exhibit</span></h2>
+                <h2 id="cv-what" className="cv-label">01 // Root-cause narrative <span>· Select a letter for its exhibit</span></h2>
                 <p className="cv-story">
                   {sentences.map((s, i) => {
                     const on = s.letters.some((l) => litLetters.has(l));
@@ -300,22 +305,9 @@ export function CaseDetail({
                     );
                   })}
                 </p>
-                {((drag && !hunch) || sharePct || order) ? (
-                  <div className="cv-chips">
-                    {/* A rating loss is only pinned on a proven cause, never on a hunch. */}
-                    {drag != null && drag > 0 && !hunch && (
-                      <span title="This problem's pull on the rating: last 7 days against the 28 before"><b className="is-bad">−{drag.toFixed(2)}★</b> estimated rating loss</span>
-                    )}
-                    {sharePct != null && sharePct > 0 && (
-                      <span title="One-star reviews in the last 30 days that describe this problem"><b>{Math.round(sharePct)}%</b> of one-star reviews in 30 days</span>
-                    )}
-                    {order && (
-                      <span title={`Release ${order.release.letter} on ${order.release.date}; first complaint ${order.first.letter} on ${order.first.date}`}>
-                        started <b>{order.days === 0 ? "the same day as" : `${order.days} ${order.days === 1 ? "day" : "days"} after`}</b> the update</span>
-                    )}
-                  </div>
-                ) : null}
               </section>
+              {!showRecoveryFirst && fix?.status === "confirmed" && <ReplyPanel findingId={f.id} initiallyOpen />}
+              {exhibits.length > 0 && rail(true)}
 
               {hunch && (
                 <section className="cv-missing" aria-labelledby="cv-missing">
@@ -361,43 +353,26 @@ export function CaseDetail({
             </>
           )}
 
-          {!wide && exhibits.length > 0 && (
-            <Button variant="ghost" className="cv-exhibits-btn" onClick={() => setRailSheet(true)}>
+          {!f && exhibits.length > 0 && (
+            <Button variant="ghost" className="cv-exhibits-btn" onClick={() => onTab("evidence")}>
               See the {exhibits.length} {exhibits.length === 1 ? "exhibit" : "exhibits"}</Button>
           )}
         </div>
-        {wide && rail(true)}
-      </main>
-
-      <section ref={lowerRef} className="cv-more" aria-label="More about this problem" style={{ scrollMarginTop: 80 }}>
-        {/* The raw trace (tool calls, token budget) is for the curious, not the
-            answer: it stays folded until asked for, a deep link opens it, and a
-            case that is running or has no answer yet shows it straight away. */}
-        {!(tab in ROUTE_TO_LOWER || inv.status === "running" || !inv.finding) ? (
-          <button type="button" className="cv-more__open" onClick={() => onTab("trace")}>
-            <span>
-              <span className="cv-more__title">How EchoLens worked this out</span>
-              <span className="cv-more__sub">Every step it took, the discussion and the history</span>
-            </span>
-            <span aria-hidden="true">›</span>
-          </button>
-        ) : <>
-        <PillTabs label="More about this problem" panelId="cv-lower" value={lower}
-          tabs={[{ id: "steps", label: inv.status === "running" ? "Every step · live" : "Every step" },
-                 { id: "discussion", label: "Discussion" },
-                 { id: "history", label: `History${inv.history?.length ? ` ${inv.history.length}` : ""}` },
-                 { id: "more", label: "More" }]}
-          onChange={(t) => onTab(LOWER_TO_ROUTE[t])} />
-        <div id="cv-lower" role="tabpanel" aria-label={lower} className="cv-more__panel">
-          {lower === "steps" && <div className="cv-trace-frame"><TraceTab inv={inv} onOpenEvidence={openEvidence} onReload={load} /></div>}
-          {lower === "discussion" && <div style={{ display: "flex", minHeight: 320 }}><DiscussionTab caseId={caseId} /></div>}
-          {lower === "history" && <div style={{ display: "flex" }}><HistoryTab inv={inv} onOpenCase={onOpenCase} /></div>}
-          {lower === "more" && <MoreTab inv={inv} onReload={load} onGoPatterns={onGoPatterns}
+      </main>}
+      {tab === "evidence" && <section className="cv-main evidence-panel">{rail(true)}</section>}
+      {tab !== "finding" && tab !== "evidence" && <section className="cv-more">
+        <h2 className="cv-label">{tabs.find(t => t.id === tab)?.label} // Problem #{inv.id}</h2>
+        <div className="cv-more__panel">
+          {tab === "trace" && <div className="cv-trace-frame"><TraceTab inv={inv} onOpenEvidence={openEvidence} onReload={load} /></div>}
+          {tab === "discussion" && <div className="case-discussion"><DiscussionTab caseId={caseId} decision={inv.product_decision} /></div>}
+          {tab === "history" && <HistoryTab inv={inv} onOpenCase={onOpenCase} />}
+          {tab === "engineering" && <MoreTab inv={inv} repliesMode={repliesMode}
+            onExitReplies={() => { onSetRepliesMode?.(false); screenRef.current?.scrollTo({ top: 0 }); }}
+            onReload={load} onGoPatterns={onGoPatterns}
             onOpenEvidence={openEvidence} onMerged={onMerged} />}
         </div>
-        </>}
-      </section>
-
+      </section>}
+      </div>
       {issueOpen && f && <IssuePreview inv={inv} onClose={() => setIssueOpen(false)} onFiled={load} />}
       {shipOpen && f && <FixShippedDialog inv={inv} onClose={() => setShipOpen(false)} onSaved={load} />}
       {railSheet && !wide && <RailSheet onClose={() => setRailSheet(false)} count={exhibits.length}>{rail(false)}</RailSheet>}
@@ -411,11 +386,15 @@ export function CaseDetail({
 /** Phones: the exhibits rail as a bottom sheet. */
 function RailSheet({ onClose, count, children }: { onClose: () => void; count: number; children: React.ReactNode }) {
   const ref = useDialog(onClose);
+  useEffect(() => {
+    if (ref.current) ref.current.scrollTop = 0;
+  }, [ref]);
   return (
     <>
       <div className="cv-scrim" onClick={onClose} aria-hidden="true" />
       <div ref={ref} role="dialog" aria-modal="true" aria-label="Exhibits" className="cv-sheet">
-        <div className="cv-rail__head" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div className="cv-sheet-grip" aria-hidden />
+        <div className="cv-rail__head">
           <SerifHeadline as="h2" size="section">Exhibits</SerifHeadline>
           <span style={{ fontSize: 13, color: "var(--el-muted)" }}>{count} {count === 1 ? "piece" : "pieces"}</span>
           <button type="button" className="cv-close" onClick={onClose} aria-label="Close exhibits">✕</button>

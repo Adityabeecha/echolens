@@ -29,7 +29,7 @@ export function applyTheme(theme: ThemeMode, target?: ThemeDocument): void {
   doc.documentElement.dataset.theme = theme;
   doc.documentElement.style.colorScheme = theme;
   const meta = doc.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = theme === "dark" ? "#0B0B0F" : "#FFFFFF";
+  if (meta) meta.content = theme === "dark" ? "#141516" : "#f0ede6";
 }
 
 export function persistTheme(theme: ThemeMode, storage?: StorageLike): void {

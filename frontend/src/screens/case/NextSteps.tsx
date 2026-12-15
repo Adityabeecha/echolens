@@ -16,12 +16,12 @@ export function blockedReason(inv: Investigation): string | null {
   return null;
 }
 
-function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+function Dialog({ title, onClose, wide, children }: { wide?: boolean; title: string; onClose: () => void; children: ReactNode }) {
   const ref = useDialog(onClose);
   return (
     <>
       <div className="cv-scrim" onClick={onClose} aria-hidden="true" />
-      <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className="cv-dialog">
+      <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className={wide ? "cv-dialog cv-dialog--handoff" : "cv-dialog"}>
         <div className="cv-dialog__head">
           <SerifHeadline as="h2" size="section">{title}</SerifHeadline>
           <button type="button" className="cv-close" onClick={onClose} aria-label="Close"><Icon name="close" size={15} /></button>
@@ -76,7 +76,10 @@ export function IssuePreview({ inv, onClose, onFiled }: {
   };
 
   return (
-    <Dialog title="Send it to your developers" onClose={onClose}>
+    <Dialog title="Engineering handoff" wide onClose={onClose}>
+      <div className="handoff-grid">
+      <section className="handoff-panel">
+      <h3>01 // Send to engineering</h3>
       <p style={{ margin: 0, fontSize: 15, color: "var(--el-body)", lineHeight: 1.55 }}>
         The issue is already written from this problem, with every exhibit attached. Edit anything before it goes —
         the exhibits stay attached even if you trim the text.
@@ -89,31 +92,56 @@ export function IssuePreview({ inv, onClose, onFiled }: {
             <input className="cv-input" value={title} maxLength={256} onChange={(e) => setTitle(e.target.value)} />
           </label>
           <label className="cv-field"><span>Description</span>
-            <textarea className="cv-input cv-mono" rows={14} value={body} onChange={(e) => setBody(e.target.value)} />
+            <textarea className="cv-input cv-mono" rows={8} value={body} onChange={(e) => setBody(e.target.value)} />
           </label>
+          <div className="handoff-evidence">
+            {inv.evidence.filter(e=>!e.rejected).map(e=><details key={e.id}>
+              <summary>{e.id} · {e.source.replaceAll("_"," ")}</summary>
+              <p>{e.snippet}</p>
+            </details>)}
+          </div>
           <div className="cv-row">
             <Button variant="primary" loading={busy === "github"} disabled={!!blocked || !!busy || !repo || !configured.get("github")?.configured || !title.trim()}
               title={blocked ?? (!repo ? "No GitHub repo is connected to this product — connect one in Sources."
                 : !configured.get("github")?.configured ? "GitHub isn't set up on this server — copy the issue instead." : undefined)}
               onClick={() => file("github")}>Create GitHub issue</Button>
-            {(["linear", "jira"] as const).filter((t) => configured.get(t)?.configured).map((t) => (
-              <Button key={t} variant="ghost" loading={busy === t} disabled={!!blocked || !!busy} onClick={() => file(t)}>
-                Create {configured.get(t)!.label} issue</Button>
+            {(["linear", "jira"] as const).map(t => (
+              <Button key={t} variant="ghost" loading={busy === t}
+                disabled={!!blocked || !!busy || !title.trim() || !configured.get(t)?.configured}
+                title={configured.get(t)?.configured ? blocked ?? undefined : "Connect this tracker in Integrations first"}
+                onClick={() => file(t)}>
+                {t === "jira" ? "Jira" : "Linear"}</Button>
             ))}
-            <Button variant="ghost" loading={busy === "copy"} disabled={!!busy} onClick={copy}>Copy</Button>
+            <Button variant="ghost" loading={busy === "copy"} disabled={!!busy} onClick={copy}>Copy handoff</Button>
           </div>
+          {!trackers.loading && ![...configured.values()].some(t=>t.configured) &&
+            <span className="cv-hint">No trackers connected. You can still copy the handoff.</span>}
           {(blocked || !repo) && <div style={{ fontSize: 13, color: "var(--el-muted)" }}>
             {blocked ?? "No GitHub repo is connected to this product — connect one in Sources, or copy the issue."}</div>}
         </>
       )}
+      </section>
+      <section className="handoff-panel">
+        <h3>02 // Mark fix shipped</h3>
+        <Shipment inv={inv} onClose={onClose} onSaved={onFiled} />
+      </section>
+      </div>
     </Dialog>
   );
 }
 
 /** "Fix shipped": the version (and day) the fix reached users; starts the 14-day watch. */
-export function FixShippedDialog({ inv, onClose, onSaved }: {
+interface ShipmentProps {
   inv: Investigation; onClose: () => void; onSaved: () => Promise<unknown> | void;
-}) {
+}
+
+export function FixShippedDialog(props: ShipmentProps) {
+  return <Dialog title="Mark fix shipped & start watch" onClose={props.onClose}>
+    <Shipment {...props} />
+  </Dialog>;
+}
+
+function Shipment({ inv, onClose, onSaved }: ShipmentProps) {
   const f = inv.finding!;
   const fix = f.fix;
   const today = new Date().toISOString().slice(0, 10);
@@ -131,9 +159,10 @@ export function FixShippedDialog({ inv, onClose, onSaved }: {
     if (r) { await onSaved(); onClose(); }
   };
   return (
-    <Dialog title="When did the fix ship?" onClose={onClose}>
+    <div className="shipment-fields">
+      <div className="sample-strip">[ Deployment watch ] <span>Case #{inv.id}</span></div>
       <p style={{ margin: 0, fontSize: 15, color: "var(--el-body)", lineHeight: 1.55 }}>
-        Tell EchoLens the version and it waits until that version reaches users, then watches the reviews for 14 days.
+        With a version, the watch waits for that release to reach users. Otherwise it starts on the shipping date.
         {fix && fix.status !== "issue_open" ? " Saving again restarts the watch for this release." : ""}
       </p>
       <div className="cv-row" style={{ alignItems: "flex-end" }}>
@@ -148,13 +177,17 @@ export function FixShippedDialog({ inv, onClose, onSaved }: {
       <label className="cv-field"><span>Note (optional)</span>
         <textarea className="cv-input" rows={3} value={note} maxLength={4000} onChange={(e) => setNote(e.target.value)} />
       </label>
+      <div className="shipment-window">
+        <b>{fix?.window_days ?? 14}-day review watch</b>
+        <span>Compare complaints before and after release. Replies stay in drafts.</span>
+      </div>
       <div className="cv-row">
         <Button variant="primary" loading={busy} disabled={!!blocked || !date} title={blocked ?? undefined} onClick={save}>
-          Save — start watching</Button>
+          Start review watch →</Button>
         <Button variant="quiet" onClick={onClose}>Cancel</Button>
       </div>
       {blocked && <div style={{ fontSize: 13, color: "var(--el-muted)" }}>{blocked}</div>}
-    </Dialog>
+    </div>
   );
 }
 
@@ -210,14 +243,18 @@ const CHALLENGE_REASONS: [string, string][] = [
 ];
 
 /** "Think this is wrong?" and "Looks right" — the reviewer's verdict on the answer. */
-export function VerdictActions({ inv, onReload, onReviewed, onOpenCase }: {
+export function VerdictActions({ inv, onReload, onReviewed, onOpenCase, onCloseChallenge, correction = false }: {
+  correction?: boolean;
+  onCloseChallenge?: () => void;
   inv: Investigation; onReload: () => Promise<unknown> | void; onReviewed: () => void;
   onOpenCase: (id: number, status?: string) => void;
 }) {
   const f = inv.finding;
   const [open, setOpen] = useState(false);
+  const close = () => { setOpen(false); onCloseChallenge?.(); };
   const [note, setNote] = useState("");
   const [reason, setReason] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
   const [actualCause, setActualCause] = useState("");
   const [busy, setBusy] = useState<"approve" | "challenge" | null>(null);
   if (!f || f.status === "challenged") {
@@ -237,14 +274,15 @@ export function VerdictActions({ inv, onReload, onReviewed, onOpenCase }: {
     if (ok) { await onReload(); onReviewed(); }
   };
   const challenge = async () => {
-    if (!note.trim()) return;
+    if (!note.trim() || !reviewer) return;
+    const detail = note.trim() + (selected.length ? "\nDisputed exhibits: " + selected.join(", ") : "");
     setBusy("challenge");
     const r = await withToast(
-      () => api.review(f.id, "challenge", note.trim(), reason || undefined, actualCause.trim() || undefined),
+      () => api.review(f.id, "challenge", detail, reason || undefined, actualCause.trim() || undefined),
       { success: "Thanks — a fresh investigation is starting with your note.", failure: "Couldn't send that" });
     setBusy(null);
     if (!r) return;
-    setOpen(false); setNote(""); setReason(""); setActualCause("");
+    close(); setNote(""); setReason(""); setActualCause("");
     onReviewed();
     await onReload();
     if (r.reopened_investigation_id) onOpenCase(r.reopened_investigation_id, "running");
@@ -256,7 +294,7 @@ export function VerdictActions({ inv, onReload, onReviewed, onOpenCase }: {
   const canApprove = reviewer && !approved && !(inv.finding?.grounding_violations?.length);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div className={`cv-verdict${approved ? " is-approved" : ""}`} role="group" aria-label="Your verdict">
+      {!onCloseChallenge && <div className={`cv-verdict${approved ? " is-approved" : ""}`} role="group" aria-label="Your verdict">
         <div className="cv-verdict__text">
           {approved
             ? <><span className="cv-verdict__title">✓ You approved this answer.</span>
@@ -276,9 +314,11 @@ export function VerdictActions({ inv, onReload, onReviewed, onOpenCase }: {
             title={reviewer ? undefined : "Needs reviewer access"} onClick={() => setOpen((o) => !o)}>
             {approved ? "Reopen, it isn't right" : "No, it isn't right"}</Button>
         </div>
-      </div>
-      {open && (
-        <div className="cv-card">
+      </div>}
+      {(open || onCloseChallenge) && (
+        <Dialog title={correction ? "Disagree & record correction" : "Challenge this finding"} onClose={close}>
+          <div className="sample-strip">Case #{inv.id} · {f.summary}</div>
+          <span className="cv-hint">{correction ? "Reason for disagreement" : "What should we test again?"}</span>
           <div className="cv-row" role="group" aria-label="What's wrong">
             {CHALLENGE_REASONS.map(([v, label]) => (
               <button key={v} type="button" className="cv-chip-btn" aria-pressed={reason === v}
@@ -289,6 +329,14 @@ export function VerdictActions({ inv, onReload, onReviewed, onOpenCase }: {
             <textarea className="cv-input" rows={3} value={note} onChange={(e) => setNote(e.target.value)}
               placeholder="e.g. Battery complaints also mention charging — check those before blaming sync." />
           </label>
+          {correction && <fieldset className="correction-sources">
+            <legend>Flag disputed exhibits</legend>
+            {inv.evidence.filter(e=>!e.rejected).map(e=><label key={e.id}>
+              <input type="checkbox" checked={selected.includes(e.id)} onChange={()=>
+                setSelected(prev=>prev.includes(e.id)?prev.filter(id=>id!==e.id):[...prev,e.id])} />
+              {e.id} · {e.source.replaceAll("_"," ")}
+            </label>)}
+          </fieldset>}
           <label className="cv-field"><span>What really caused it? (optional)</span>
             <textarea className="cv-input" rows={2} value={actualCause} maxLength={4000}
               onChange={(e) => setActualCause(e.target.value)} placeholder="Your team's explanation, if you know it" />
@@ -298,10 +346,10 @@ export function VerdictActions({ inv, onReload, onReviewed, onOpenCase }: {
           </div>
           <div className="cv-row">
             <Button variant="primary" loading={busy === "challenge"} disabled={!note.trim()} onClick={challenge}>
-              Send and look again</Button>
-            <Button variant="quiet" onClick={() => setOpen(false)}>Cancel</Button>
+              {correction ? "Record correction & check again" : "Send and look again"}</Button>
+            <Button variant="quiet" onClick={close}>Cancel</Button>
           </div>
-        </div>
+        </Dialog>
       )}
     </div>
   );

@@ -587,6 +587,23 @@ def test_portfolio_serves_stored_rows_and_refreshes_only_what_changed(wired):
     assert later["updated_min_ago"] == 25                  # Klar, computed at +5 min
 
 
+def test_concurrent_first_portfolio_read_keeps_first_cache_entry(wired):
+    from echolens.portfolio import refresh_summaries, stored_portfolio
+    with wired() as s:
+        build_scale_fixture(s, reviews=600, issues=6, cases=9)
+        s.commit()
+        products = list(s.scalars(select(Product)))
+        # Both the header and page read the initially empty cache before
+        # either finishes computing. The second write must not raise.
+        refresh_summaries(s, products, now=NOW, existing={})
+        s.commit()
+        refresh_summaries(s, products, now=NOW + timedelta(minutes=1), existing={})
+        s.commit()
+        result = stored_portfolio(s, now=NOW + timedelta(minutes=2))
+        assert result["refreshed"] == []
+        assert all(p["updated_min_ago"] == 2 for p in result["products"])
+
+
 def test_portfolio_endpoint_and_worker_refresh(wired):
     import echolens.api.app as app_mod
     from echolens.worker import watchdog_pass

@@ -213,6 +213,18 @@ def test_reply_drafts_target_matching_negative_reviews_in_the_window():
     assert "English" in out["translation_note"]
 
 
+def test_reply_queue_caps_display_without_losing_total_or_bulk_eligibility():
+    s = _session()
+    _, f = _finding(s)
+    for i in range(55):
+        _rev(s, f"batch-{i}", CLOSE - timedelta(days=1), "battery drain is terrible")
+    _watch_closed(s, f)
+    out = reply_drafts(s, f)
+    assert out["total"] == 55
+    assert out["shown"] == len(out["drafts"]) == 50
+    assert out["draft_only"] is True
+
+
 def test_non_english_reviews_get_an_english_draft_marked_for_translation():
     s = _session()
     _, f = _finding(s)

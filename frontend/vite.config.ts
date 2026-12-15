@@ -53,7 +53,7 @@ export default defineConfig(({ mode }) => {
       proxy: {
         // Frontend calls /api/*; the backend serves routes without that prefix.
         "/api": {
-          target: "http://127.0.0.1:8000",
+          target: process.env.ECHOLENS_PROXY_TARGET || "http://127.0.0.1:8000",
           changeOrigin: true,
           rewrite: (p) => p.replace(/^\/api/, ""),
         },

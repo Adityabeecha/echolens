@@ -117,7 +117,7 @@ export function sortRows(rows: CaseRow[], sort: ProblemSort): CaseRow[] {
   else if (sort === "impact") out.sort((a, b) =>
     (b.impact?.affected_pct ?? -1) - (a.impact?.affected_pct ?? -1)
     || (b.severity_score ?? -1) - (a.severity_score ?? -1) || a.decision_rank - b.decision_rank);
-  else out.sort((a, b) => a.decision_rank - b.decision_rank);
+  else out.sort((a, b) => Number(isWatching(a)) - Number(isWatching(b)) || a.decision_rank - b.decision_rank);
   return out;
 }
 
