@@ -10,7 +10,8 @@ const titles = {
 export async function accessScreens(browser, {team,signup}, theme, errors, take, sizes=[[1440,900],[390,844],[320,700]]) {
   const checks=[];
   for (const [width,height] of sizes) {
-    const ctx = await context(browser,guestURL,theme,[width,height],errors,team);
+    const ctx = await context(browser,guestURL,theme,[width,height],errors);
+    const links = await context(browser,guestURL,theme,[width,height],errors,team);
     const first = await context(browser,guestURL,theme,[width,height],errors,signup);
     const paths=new Set();
     const record=async(p,n,state,flow)=>{
@@ -37,8 +38,9 @@ export async function accessScreens(browser, {team,signup}, theme, errors, take,
       if(take && (width===1440 || (n===2 && width===390))) await take(p,n,flow);
     };
     try {
-      const p=await ctx.newPage();
-      await p.goto('/?signin');
+      let p=await ctx.newPage();
+      await p.goto('/?signin',{waitUntil:'networkidle'});
+      await p.getByRole('button',{name:/explore read-only live demo/i}).waitFor();
       await record(p,2,'READY','Sign in · Work email and password');
       await p.getByRole('button',{name:'Forgot?',exact:true}).click();
       await record(p,3,'RECOVERY','Sign in → Forgot password');
@@ -46,10 +48,11 @@ export async function accessScreens(browser, {team,signup}, theme, errors, take,
       await p.getByRole('button',{name:'Request access',exact:true}).click();
       await record(p,4,'INVITE','Sign in → Request access');
       const admin=await first.newPage();
-      await admin.goto('/?signin');
+      await admin.goto('/?signin',{waitUntil:'networkidle'});
       await admin.getByRole('button',{name:'Create the admin account'}).click();
       await record(admin,5,'INIT ADMIN','First account · Local empty workspace');
       assert(team.recovery);
+      p=await links.newPage();
       let requests=0;
       p.on('request',r=>{ if (r.url().endsWith('/auth/password-reset/status')) requests++; });
       const check=p.waitForResponse(r=>r.url().endsWith('/auth/password-reset/status'));
@@ -63,7 +66,7 @@ export async function accessScreens(browser, {team,signup}, theme, errors, take,
       await p.getByRole('link',{name:/request a new reset link/i}).click();
       await p.locator('.terminal-art[data-readout="RECOVERY"]').waitFor();
     }finally{
-      await Promise.all([ctx,first].map(async c=>{
+      await Promise.all([ctx,first,links].map(async c=>{
         await Promise.all(c.pages().map(tab=>tab.waitForLoadState('networkidle')));
         await c.close();
       }));

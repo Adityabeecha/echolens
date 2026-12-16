@@ -87,7 +87,10 @@ def end_zombies(session: Session, as_of: datetime | None = None,
     now = as_of or datetime.now(timezone.utc)
     # Naive UTC, the way the timestamps are stored on both SQLite and Postgres.
     cutoff = (now - timedelta(minutes=stale_after_minutes)).astimezone(timezone.utc).replace(tzinfo=None)
+    running_ids = select(Investigation.id).where(
+        Investigation.status == "running", Investigation.paused.is_not(True))
     last_step = (select(TraceStep.investigation_id, func.max(TraceStep.created_at).label("at"))
+                 .where(TraceStep.investigation_id.in_(running_ids))
                  .group_by(TraceStep.investigation_id).subquery())
     rows = session.execute(
         select(Investigation.id, Investigation.created_at, last_step.c.at)
@@ -235,13 +238,19 @@ def auto_budget_room(session: Session, inv: Investigation, budget, as_of=None) -
     limits = effective_limits(session, inv.product_id)
     day = now.replace(hour=0, minute=0, second=0, microsecond=0)
     month = day.replace(day=1)
-    stmt = select(LLMCall).outerjoin(Investigation, Investigation.id == LLMCall.investigation_id)
+    from sqlalchemy import case as sql_case
+    day_naive = day.astimezone(timezone.utc).replace(tzinfo=None)
+    stmt = (select(
+        func.coalesce(func.sum(sql_case((LLMCall.created_at >= day_naive, LLMCall.cost), else_=0.0)), 0.0),
+        func.coalesce(func.sum(LLMCall.cost), 0.0),
+    ).outerjoin(Investigation, Investigation.id == LLMCall.investigation_id)
+     .where(LLMCall.created_at >= month, LLMCall.created_at <= now))
     if inv.product_id is not None:
         stmt = stmt.where(or_(LLMCall.product_id == inv.product_id,
                               Investigation.product_id == inv.product_id))
-    calls = session.scalars(stmt.where(LLMCall.created_at >= month, LLMCall.created_at <= now)).all()
-    daily = sum(float(c.cost) for c in calls if aware_utc(c.created_at) >= day)
-    monthly = sum(float(c.cost) for c in calls)
+    daily_val, monthly_val = session.execute(stmt).one()
+    daily = float(daily_val or 0.0)
+    monthly = float(monthly_val or 0.0)
     # Injected clients may checkpoint costs without writing a ledger row.
     ledger, tokens = session.execute(select(
         func.coalesce(func.sum(LLMCall.cost), 0.0),

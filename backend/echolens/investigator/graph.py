@@ -410,12 +410,17 @@ class Investigator:
     def _next_eid(self, state: InvState) -> str:
         """Next free evidence id. `len(evidence) + 1` collided after a resume
         whose checkpoint predated rows already written for this case, so two
-        different items shared one id. Take the max of state AND the DB."""
-        used = [e["id"] for e in state["evidence"]]
-        used += self.session.scalars(select(EvidenceRow.eid).where(
-            EvidenceRow.investigation_id == self.inv.id)).all()
-        nums = [int(u[3:]) for u in used if isinstance(u, str) and u[3:].isdigit()]
-        return f"ev_{max(nums, default=0) + 1:03d}"
+        different items shared one id. Compute the max once from state + DB
+        and increment in memory to avoid N+1 DB queries per accepted item."""
+        nxt = getattr(self, "_next_ev_num", None)
+        if nxt is None:
+            used = [e["id"] for e in state["evidence"]]
+            used += self.session.scalars(select(EvidenceRow.eid).where(
+                EvidenceRow.investigation_id == self.inv.id)).all()
+            nums = [int(u[3:]) for u in used if isinstance(u, str) and u[3:].isdigit()]
+            nxt = max(nums, default=0) + 1
+        self._next_ev_num = nxt + 1
+        return f"ev_{nxt:03d}"
 
     def _apply_hypothesis_revision(self, state: InvState, proposed: list[dict]) -> list[dict]:
         existing = {h["id"]: h for h in state["hypotheses"]}

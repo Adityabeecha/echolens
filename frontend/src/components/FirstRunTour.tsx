@@ -40,7 +40,7 @@ interface Props {
 function launcher() {
   return Array.from(document.querySelectorAll<HTMLElement>('button[aria-label="Guided tour"], button[aria-controls="el-workspace-menu"]'))
     .filter(node=>node.getBoundingClientRect().width>0 && !node.closest("#el-workspace-menu"))
-    .sort((a,b)=>Number(b.hasAttribute("aria-label") && b.title === "Guided tour") - Number(a.hasAttribute("aria-label") && a.title === "Guided tour"))[0];
+    .sort((a,b)=>Number(b.getAttribute("aria-label") === "Guided tour") - Number(a.getAttribute("aria-label") === "Guided tour"))[0];
 }
 
 /** Today is the only authority on the lead case. Never select a different
@@ -97,7 +97,7 @@ export function FirstRunTour({ onClose, onNavigate, onOpenCase }: Props) {
     const observer = new MutationObserver(schedule);
     const sync = () => {
       raf = 0;
-      setCompact(window.innerWidth < 768 || window.innerHeight < 650);
+      setCompact(window.innerWidth < 768 || window.innerHeight <= 650);
       let target: HTMLElement | null = null;
       let note = "";
       if (index === 0) {
@@ -153,12 +153,12 @@ export function FirstRunTour({ onClose, onNavigate, onOpenCase }: Props) {
       window.removeEventListener("scroll",schedule,true);
       window.visualViewport?.removeEventListener("resize",schedule);
     };
-  }, [index,step,caseId]);
+  }, [index,step,caseId,compact]);
 
   useEffect(() => {
     const key = (e:KeyboardEvent) => {
       const card=cardRef.current;
-      if(!card) return;
+      if(!card || e.altKey || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()!=="k")) return;
       if(e.key==="Escape") onClose();
       else if(e.key==="ArrowRight" && !last) go(index+1);
       else if(e.key==="ArrowLeft" && index) go(index-1);
@@ -177,8 +177,8 @@ export function FirstRunTour({ onClose, onNavigate, onOpenCase }: Props) {
 
   const ready = caseId !== undefined;
   return <div className="tour-layer" data-stage={index+1}>
-    <div className="tour-blocker" aria-hidden />
-    {layout?.spot ? <div className="tour-spotlight" aria-hidden style={layout.spot}/> : <div className="tour-scrim" aria-hidden/>}
+    <div className="tour-blocker" aria-hidden onMouseDown={e=>e.preventDefault()} />
+    {layout?.spot ? <div className="tour-spotlight" aria-hidden style={layout.spot}/> : <div className="tour-scrim" aria-hidden onMouseDown={e=>e.preventDefault()}/>}
     <div ref={cardRef} className="tour-card" role="dialog" aria-modal="true" aria-labelledby="el-tour-title"
       aria-describedby="el-tour-copy" tabIndex={-1} style={layout?.position}>
       <div className="tour-card__head">

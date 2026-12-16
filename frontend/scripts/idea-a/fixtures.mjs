@@ -12,7 +12,7 @@ const python = process.env.ECHOLENS_PYTHON || path.join(root,'backend/.venv',pro
 // Only the child created by this test is stopped. No credentials leave memory.
 export async function fixture(mode='team') {
   const password=randomBytes(28).toString('hex'), share=randomBytes(20).toString('hex');
-  const child=spawn(python,['-B',path.join(root,'frontend/scripts/idea-a/preview.py'),mode,'--port','0'],{
+  const child=spawn(python,['-B',path.join(root,'frontend/scripts/idea-a/preview.py'),mode,'--port','0','--browser-tests'],{
     windowsHide:true,env:{...process.env,IDEA_A_PASSWORD:password,IDEA_A_SHARE:share},stdio:['ignore','pipe','inherit']
   });
   const close=()=>{if(child.exitCode==null)child.kill()};

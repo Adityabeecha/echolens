@@ -3,10 +3,27 @@ import { Investigation, api, canReview } from "../../api";
 import { withToast } from "../../components/Toast";
 import { Exhibit as ExhibitCard } from "../../components/casefile";
 import { Icon } from "../../components/Icon";
+import { DotChart } from "../../components/charts/DotChart";
+import { useAsync } from "../../hooks";
 import { Button } from "../../ui";
 import type { Exhibit } from "./caseFile";
 
 const TILTS = [-0.5, 0.4, -0.3, 0.6, -0.4, 0.3];
+
+/** This is review volume for the problem, separate from the selected source. */
+function RelatedReviews({ id }: { id: number }) {
+  const { data, error, reload } = useAsync(() => api.timeline(30, id), [id]);
+  const days = data?.theme?.series;
+  if (error) return <Button variant="quiet" onClick={reload}>Retry review history</Button>;
+  if (!days?.length) return null;
+  const counts = days.map(day=>day.negative);
+  return <figure className="cv-related-reviews">
+    <figcaption>Problem #{id} · Negative reviews <strong>[ {counts.reduce((a,b)=>a+b,0)} ]</strong></figcaption>
+    <DotChart label="Daily negative reviews matching this problem" values={counts}
+      labels={days.map(d=>d.date)} unit="negative reviews" />
+    <div><span>{days[0].date}</span><span>{days[days.length-1].date}</span></div>
+  </figure>;
+}
 
 /** The quote with only the exact words the finding quotes marked, when known. */
 function quoteWith(x: Exhibit): { node: ReactNode; exact: boolean } {
@@ -61,6 +78,7 @@ export function ExhibitsRail({ inv, exhibits, lit, onPick, onDetails, onReload, 
         {exhibits.map(x => <button key={x.letter} type="button" aria-pressed={x === selectedExhibit}
           aria-label={"Select exhibit " + x.letter} onClick={() => onPick(x.letter)}>[ {x.letter} ]</button>)}
       </div>}
+      {sheet && selectedExhibit && <RelatedReviews key={inv.id} id={inv.id} />}
       {!sheet && className.includes("filterable") && groups.length > 1 &&
         <div className="cv-exhibit-pick" role="group" aria-label="Evidence sources">
           {["all", ...groups].map(s => <button key={s} type="button" aria-pressed={activeFilter === s} onClick={() => setFilter(s)}>
@@ -92,7 +110,7 @@ export function ExhibitsRail({ inv, exhibits, lit, onPick, onDetails, onReload, 
                 <span className="cv-exhibit-verified__dot" aria-hidden>✓</span> CITATION VERIFIED
               </div>
             ) : <div className="cv-exhibit-note">{x.cited ? "Cited in the finding" : "Related evidence"}</div>}
-            {selected && <ExhibitActions x={x} inv={inv} onDetails={() => onDetails(x)} onReload={onReload} />}
+            {(selected || sheet) && <ExhibitActions x={x} inv={inv} onDetails={() => onDetails(x)} onReload={onReload} sheet={sheet} />}
           </div>
         );
       })}
@@ -100,8 +118,9 @@ export function ExhibitsRail({ inv, exhibits, lit, onPick, onDetails, onReload, 
   );
 }
 
-function ExhibitActions({ x, inv, onDetails, onReload }: {
+function ExhibitActions({ x, inv, onDetails, onReload, sheet }: {
   x: Exhibit; inv: Investigation; onDetails: () => void; onReload: () => Promise<unknown> | void;
+  sheet: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
@@ -123,6 +142,10 @@ function ExhibitActions({ x, inv, onDetails, onReload }: {
   return (
     <>
       <div className="cv-exhibit-actions">
+        {sheet && x.quote && <button type="button" className="cv-link" onClick={() => withToast(
+          async () => { await navigator.clipboard.writeText(x.quote); return true; },
+          { success: "Quote copied.", failure: "Couldn't copy the quote" },
+        )}>Copy quote</button>}
         {x.url && (
           <a href={x.url} target="_blank" rel="noreferrer noopener">
             Open the source <Icon name="external" size={11} style={{ display: "inline" }} />

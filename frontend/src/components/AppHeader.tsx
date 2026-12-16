@@ -28,7 +28,7 @@ export function AppHeader({ screen, go, onTour, products, productId, onSwitchPro
   theme, onThemeChange, onLogout, onAddProduct, onRunInvestigation, onImportCsv, liveKey = 0, guest = false }: AppHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useDialog(() => setMenuOpen(false), menuOpen);
-  const { data: board } = useAsync(() => api.portfolio(), [products.length, productId, liveKey]);
+  const { data: board } = useAsync(() => api.portfolio(), [productId, liveKey], { key: "portfolio", staleTime: 30_000 });
   const active = products.find((p) => p.id === productId);
   const health = board?.products.find((p) => p.product_id === productId);
   const open = (next: Screen) => { setMenuOpen(false); go(next); };

@@ -72,6 +72,28 @@ def compute_cost(model: str, tokens_in: int, tokens_out: int) -> float:
     return (tokens_in * price_in + tokens_out * price_out) / 1_000_000
 
 
+import threading
+
+_SHARED_CLIENTS_LOCK = threading.Lock()
+_SHARED_CLIENTS: dict[tuple[str, float], OpenAI] = {}
+DEFAULT_MAX_COMPLETION_TOKENS = 4096
+
+
+def _get_shared_openai(api_key: str, timeout: float = REQUEST_TIMEOUT_S) -> OpenAI:
+    """Reuse one OpenAI SDK client (and underlying httpx TLS connection pool)
+    per (client_cls, api_key, timeout) across requests and investigations."""
+    key = (OpenAI, api_key, timeout)
+    client = _SHARED_CLIENTS.get(key)
+    if client is None:
+        with _SHARED_CLIENTS_LOCK:
+            client = _SHARED_CLIENTS.get(key)
+            if client is None:
+                client = OpenAI(api_key=api_key, timeout=timeout,
+                                max_retries=SDK_INTERNAL_RETRIES)
+                _SHARED_CLIENTS[key] = client
+    return client
+
+
 class OpenAIClient:
     """OpenAI structured-output client with exponential backoff on transient
     errors (v1.0) and one retry on malformed JSON. A rate limit pauses and
@@ -84,9 +106,7 @@ class OpenAIClient:
                  max_retries: int = 5, base_delay: float = 1.0, sleep=time.sleep,
                  max_total_s: float = MAX_TOTAL_CALL_S):
         self.model = model or settings.echolens_model
-        self._client = OpenAI(api_key=settings.openai_api_key,
-                              timeout=REQUEST_TIMEOUT_S,
-                              max_retries=SDK_INTERNAL_RETRIES)
+        self._client = _get_shared_openai(settings.openai_api_key, REQUEST_TIMEOUT_S)
         self._on_call = on_call
         self._max_retries = max_retries
         self._base_delay = base_delay
@@ -107,6 +127,7 @@ class OpenAIClient:
                 kwargs: dict = {
                     "model": self.model,
                     "timeout": min(REQUEST_TIMEOUT_S, remaining),
+                    "max_completion_tokens": DEFAULT_MAX_COMPLETION_TOKENS,
                     "messages": [
                         {"role": "system", "content": system},
                         {"role": "user", "content": user},

@@ -509,6 +509,8 @@ export interface ReplyDrafts {
   shown: number;
   skipped_on_fixed_version: number;
   drafts: ReplyDraft[];
+  /** Alternative English templates for this finding. Never mix with translations. */
+  english_tones?: { concise: string; formal: string } | null;
   translation_note: string;
   draft_only: true;
   store: "play_store" | "app_store" | null;
@@ -2006,6 +2008,8 @@ export interface GuardResult {
 }
 export interface GuardConfig {
   two_source: { min_items: number; min_sources: number; support_confidence: number };
+  /** Older servers only report the confirmation floor. */
+  insufficient_confidence?: number;
   single_source_cap: number;
   temporal_order: boolean;
   claim_grounding: boolean;

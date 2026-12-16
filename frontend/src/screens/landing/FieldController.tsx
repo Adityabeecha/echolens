@@ -34,7 +34,7 @@ export function FieldController({ state }: { state: TerminalState }) {
   // The viewport is the controller photo's native coordinate system. The
   // entire readout scales with the photograph, including at phone widths.
   return <svg className="terminal-art" viewBox="0 0 1448 1086" aria-hidden="true" data-readout={state}>
-    <image width="1448" height="1086" href="/field-controller.png" />
+    <image width="1448" height="1086" href="/field-controller.webp" />
     <defs>
       <linearGradient id={glass} x1="0" y1="1" x2="1" y2="0">
         <stop stopColor="#343335" />

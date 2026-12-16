@@ -136,6 +136,7 @@ export function TeamSection({ admin }: { admin: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [link, setLink] = useState<{ email: string; link: string; why: string } | null>(null);
   const [query, setQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState("all");
   const [confirmRemove, setConfirmRemove] = useState<number | null>(null);
 
   if (!admin) return (
@@ -148,7 +149,8 @@ export function TeamSection({ admin }: { admin: boolean }) {
   if (team.loading && !team.data) return <div className="ps-sections"><Skeleton rows={3} height={64} /></div>;
   if (team.error || !team.data) return <ErrorState title="Couldn't load the team" onRetry={team.reload} />;
   const { users, access_requests: requests, email_enabled: emailOn } = team.data;
-  const members = users.filter(u => (u.email+" "+u.role).toLowerCase().includes(query.trim().toLowerCase()));
+  const members = users.filter(u => (roleFilter==="all" || u.role===roleFilter) &&
+    (u.email+" "+u.role).toLowerCase().includes(query.trim().toLowerCase()));
   const noEmail = "Email isn't set up on this workspace, so nothing was sent.";
 
   const invite = async (address: string, as: Role, e?: FormEvent) => {
@@ -200,7 +202,7 @@ export function TeamSection({ admin }: { admin: boolean }) {
               <Dropdown label="Role" value={role} onChange={(v) => setRole(v as Role)}
                 options={ROLE_OPTIONS.map((o) => ({ value: o.value, label: o.label, hint: o.hint }))} />
             </div>
-            <Button type="submit" variant="primary" loading={busy === "invite"}>{busy === "invite" ? "Adding…" : "Add and send invite"}</Button>
+            <Button type="submit" variant="primary" loading={busy === "invite"}>{busy === "invite" ? "Adding…" : emailOn ? "Add and send invite" : "Create invite link"}</Button>
           </div>
           <span className="ps-muted">
             They choose their own password from the invite link. {emailOn ? "It's emailed to them." : "Email isn't set up here, so you'll get the link to send yourself."}
@@ -231,22 +233,32 @@ export function TeamSection({ admin }: { admin: boolean }) {
 
       <section className="ps-section" aria-labelledby="ps-members">
         <h2 id="ps-members">Team members</h2>
-        <input className="ps-input" type="search" aria-label="Search members" placeholder="Search members or roles…"
-          value={query} onChange={e=>setQuery(e.target.value)} />
+        <div className="ps-team-filter">
+          <strong role="status">{members.length} of {users.length} members</strong>
+          <Dropdown label="Filter team by role" value={roleFilter}
+            options={[{value:"all",label:"All roles"}, ...ROLE_OPTIONS.map(o=>({value:o.value,label:o.label}))]}
+            onChange={setRoleFilter} />
+          <input className="ps-input" type="search" aria-label="Search members" placeholder="Search members or roles…"
+            value={query} onChange={e=>setQuery(e.target.value)} />
+        </div>
         {!members.length && <p className="ps-note">No members match that search.</p>}
-        {members.map((u) => (
-          <div key={u.id} className="ps-card">
-            <div className="ps-row" style={{ justifyContent: "space-between" }}>
-              <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+        {members.length>0 && <div className="ps-directory">
+          <div className="ps-member ps-member--header" aria-hidden><span>Member / email</span><span>Role</span><span>Access</span><span>Actions</span></div>
+          {members.map((u) => (
+            <div key={u.id} className="ps-member" data-role={u.role}>
+              <div className="ps-member__id">
                 <b>{u.email}</b>{u.you && <span className="ps-muted"> · you</span>}
-                <br /><span className="ps-muted">{SIGN_IN_LABEL[u.sign_in]}</span>
-              </span>
-              <div className="ps-row">
-                <Dropdown label={`Role for ${u.email}`} value={u.role as Role}
+                {u.created_at && <div className="ps-muted">Added {new Date(u.created_at).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})}</div>}
+              </div>
+              <Dropdown label={`Role for ${u.email}`} value={u.role as Role}
                   options={ROLE_OPTIONS.map((o) => ({ value: o.value, label: o.label, hint: o.hint }))}
                   onChange={(v) => void withToast(() => api.setUserRole(u.id, v), {
                     success: `${u.email} is now ${roleLabel(v).toLowerCase()}.`, failure: "Couldn't change the role",
                   }).then(() => team.reload())} />
+              <span className={u.sign_in==="invited"?"ps-access is-pending":"ps-access"} title={SIGN_IN_LABEL[u.sign_in]}>
+                [ {u.sign_in==="invited"?"Invited":SIGN_IN_LABEL[u.sign_in]} ]
+              </span>
+              <div className="ps-row">
                 {u.sign_in !== "google" && (
                   <Button size="sm" variant="ghost" loading={busy === `link-${u.id}`} onClick={() => void resetLink(u)}>
                     {u.sign_in === "invited" ? "New invite link" : "Reset link"}
@@ -264,8 +276,9 @@ export function TeamSection({ admin }: { admin: boolean }) {
                 ))}
               </div>
             </div>
-          </div>
-        ))}
+          ))}
+        </div>}
+        <div className="ps-team-counts">{ROLE_OPTIONS.map(o=><span key={o.value}>[ {o.label} · {users.filter(u=>u.role===o.value).length} ]</span>)}</div>
       </section>
       <Roles />
     </div>
@@ -276,8 +289,12 @@ function Roles() {
   return <section className="ps-section" aria-labelledby="ps-roles">
     <h2 id="ps-roles">Role permissions</h2>
     <table className="ps-table">
-      <thead><tr><th>Role</th><th>Workspace access</th></tr></thead>
-      <tbody>{ROLE_OPTIONS.map(role=><tr key={role.value}><td>{role.label}</td><td>{role.hint}</td></tr>)}</tbody>
+      <thead><tr><th>Role</th><th>Investigations</th><th>Sources and administration</th></tr></thead>
+      <tbody>{ROLE_OPTIONS.map(role=><tr key={role.value}>
+        <td>{role.label}</td>
+        <td>{role.value==="viewer"?"Read findings, evidence and history":"Start investigations, review evidence and comment"}</td>
+        <td>{role.value==="admin"?"Connect sources, import feedback, manage budgets and invite members":"View connected sources. Ask an admin to connect or import."}</td>
+      </tr>)}</tbody>
     </table>
   </section>;
 }

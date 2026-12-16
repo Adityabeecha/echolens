@@ -19,7 +19,7 @@ Precisely:
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -56,17 +56,20 @@ def simultaneous_onset(session: Session, term: str, product: str | None = None) 
     onset = date.fromisoformat(cp["date"])
     window_days = ONSET_HOURS // 24
     first, last = onset - timedelta(days=BEFORE_DAYS), onset + timedelta(days=window_days - 1)
-    stmt = select(Review)
+    first_dt = datetime(first.year, first.month, first.day)
+    last_dt = datetime(last.year, last.month, last.day, 23, 59, 59, 999999)
+    stmt = select(Review.created_at, Review.version, Review.rating, Review.text).where(
+        Review.created_at >= first_dt, Review.created_at <= last_dt)
     if product:
         stmt = stmt.where(Review.product == product)
     terms = terms_of(term)
     per: dict[str, dict] = {}
-    for r in session.scalars(stmt).all():
-        day = r.created_at.date()
+    for created_at, version, rating, text in session.execute(stmt).all():
+        day = created_at.date()
         if not (first <= day <= last):
             continue
-        c = per.setdefault(_cohort(r.version), {"before": 0, "after": 0})
-        if r.rating > 2 or match_score(r.text, terms) == 0:
+        c = per.setdefault(_cohort(version), {"before": 0, "after": 0})
+        if rating > 2 or match_score(text, terms) == 0:
             continue
         c["after" if day >= onset else "before"] += 1
 

@@ -1,6 +1,5 @@
 import React, { Suspense, lazy, useEffect, useState } from "react";
 import ReactDOM from "react-dom/client";
-import App from "./App";
 import { currentLocation, legacyHashTarget, shareToken } from "./nav";
 import { Centered } from "./ui";
 import { initMonitoring } from "./monitor";
@@ -10,6 +9,10 @@ import "./tokens.css";
 import "./instrument.css";
 
 initMonitoring();
+
+// Lazy-load the main app too so public share, legal, and password-reset pages
+// never download the entire signed-in workspace bundle.
+const App = lazy(() => import("./App"));
 
 // Public share links are rare and never need the signed-in app, so their page
 // is its own chunk rather than weight on every normal visit.
@@ -58,7 +61,7 @@ function Root() {
   }
   return share
     ? <Suspense fallback={<Centered>Loading the shared brief…</Centered>}><SharedBrief token={share} /></Suspense>
-    : <App />;
+    : <Suspense fallback={<Centered>Loading…</Centered>}><App /></Suspense>;
 }
 
 ReactDOM.createRoot(document.getElementById("root")!).render(

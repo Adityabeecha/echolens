@@ -168,7 +168,28 @@ def adaptive_threshold(sims: list[float]) -> float:
     return min(max((lo + hi) / 2, SIM_FLOOR), SIM_CEILING)
 
 
-def _cluster_greedy(vectors: list[list[float]], threshold: float | None = None) -> list[int]:
+def _pairwise_sims(vectors: list[list[float]]) -> list[list[float]]:
+    """Compute N x N cosine similarity matrix, using NumPy BLAS when available."""
+    n = len(vectors)
+    try:
+        import numpy as np
+        mat = np.asarray(vectors, dtype=np.float32)
+        norms = np.linalg.norm(mat, axis=1, keepdims=True)
+        norms = np.where(norms == 0.0, 1.0, norms)
+        normed = mat / norms
+        return (normed @ normed.T).tolist()
+    except ImportError:
+        sims = [[0.0] * n for _ in range(n)]
+        for i in range(n):
+            sims[i][i] = 1.0
+            for j in range(i + 1, n):
+                s = cosine(vectors[i], vectors[j])
+                sims[i][j] = sims[j][i] = s
+        return sims
+
+
+def _cluster_greedy(vectors: list[list[float]], threshold: float | None = None,
+                    sims: list[list[float]] | None = None) -> list[int]:
     """Dependency-free fallback. Seeds from the densest points so a real problem
     anchors its own cluster instead of being absorbed by whatever came first.
 
@@ -178,14 +199,10 @@ def _cluster_greedy(vectors: list[list[float]], threshold: float | None = None) 
     n = len(vectors)
     if n == 0:
         return []
-    sims = [[0.0] * n for _ in range(n)]
-    flat: list[float] = []
-    for i in range(n):
-        for j in range(i + 1, n):
-            s = cosine(vectors[i], vectors[j])
-            sims[i][j] = sims[j][i] = s
-            flat.append(s)
+    if sims is None:
+        sims = _pairwise_sims(vectors)
     if threshold is None:
+        flat = [sims[i][j] for i in range(n) for j in range(i + 1, n)]
         threshold = adaptive_threshold(flat)
     density = [(sum(1 for j in range(n) if j != i and sims[i][j] >= threshold), -i)
                for i in range(n)]
@@ -211,12 +228,26 @@ def _cluster_greedy(vectors: list[list[float]], threshold: float | None = None) 
 def cluster_reviews(vectors: list[list[float]], min_size: int = MIN_CLUSTER_SIZE) -> list[Cluster]:
     """Group review vectors. -1 labels (noise) are dropped: unclustered reviews
     go to an 'other' bucket and are never shown as themes."""
-    flat = [cosine(vectors[i], vectors[j])
-            for i in range(len(vectors)) for j in range(i + 1, len(vectors))]
+    n = len(vectors)
+    if n == 0:
+        return []
+    # Compute pairwise similarity once (vectorized with NumPy if installed) and
+    # reuse it in _cluster_greedy rather than computing O(N^2) cosines twice.
+    sims = _pairwise_sims(vectors) if n <= 2000 else None
+    if sims is not None:
+        step = max(1, n // 250)
+        sample_idx = range(0, n, step)
+        flat = [sims[i][j] for idx_a, i in enumerate(sample_idx)
+                for j in list(sample_idx)[idx_a + 1:]]
+    else:
+        step = max(1, n // 200)
+        sample = vectors[::step]
+        flat = [cosine(sample[i], sample[j])
+                for i in range(len(sample)) for j in range(i + 1, len(sample))]
     threshold = adaptive_threshold(flat)
     labels = (_cluster_hdbscan(vectors, min_size)
               or _cluster_agglomerative(vectors, min_size, threshold)
-              or _cluster_greedy(vectors, threshold))
+              or _cluster_greedy(vectors, threshold, sims=sims))
     groups: dict[int, list[int]] = {}
     for idx, lab in enumerate(labels):
         if lab < 0:
@@ -579,19 +610,36 @@ def _trend(dates: list[datetime], now: datetime) -> str:
 
 
 def _fingerprint(session: Session, product: str | None, days: int, as_of: datetime) -> str:
-    """Cheap corpus signature: re-running discovery is expensive (embeddings + an
-    LLM call), so it must happen on NEW DATA, not on every page load."""
-    rows = _candidates(session, product, days, as_of)
-    stamps = [aware_utc(r.created_at) for r in rows if r.created_at]
-    newest = max(stamps, default=None)
-    # Include the OLDEST timestamp and the id range as well as the count and the
-    # newest. This was just f"{len(rows)}:{newest}", and the window ROLLS — one
-    # old row ageing out as one backfilled row arrives leaves both the count and
-    # the newest timestamp identical, so genuinely changed data served stale
-    # themes from cache.
-    oldest = min(stamps, default=None)
-    ids = [r.id for r in rows]
-    return f"{len(rows)}:{newest}:{oldest}:{min(ids, default=0)}:{max(ids, default=0)}"
+    """Cheap corpus signature via SQL aggregates: avoids loading 90 days of ORM
+    objects into Python just to check whether the cache is still fresh."""
+    from sqlalchemy import func
+
+    start = as_of - timedelta(days=days)
+
+    def _agg(max_rating: int):
+        stmt = select(
+            func.count(Review.id),
+            func.max(Review.created_at),
+            func.min(Review.created_at),
+            func.min(Review.id),
+            func.max(Review.id),
+        ).where(
+            Review.rating <= max_rating,
+            Review.created_at >= start,
+            Review.created_at <= as_of,
+            Review.text.is_not(None),
+            func.trim(Review.text) != "",
+        )
+        if product:
+            stmt = stmt.where(Review.product == product)
+        return session.execute(stmt).one()
+
+    count, newest, oldest, min_id, max_id = _agg(2)
+    if (count or 0) < LOW_VOLUME_NEGATIVES:
+        count, newest, oldest, min_id, max_id = _agg(3)
+    newest_dt = aware_utc(newest) if newest is not None else None
+    oldest_dt = aware_utc(oldest) if oldest is not None else None
+    return f"{count or 0}:{newest_dt}:{oldest_dt}:{min_id or 0}:{max_id or 0}"
 
 
 def cached_themes(session: Session, product: str | None, *, llm=None, days: int = WINDOW_DAYS,
@@ -615,7 +663,12 @@ def cached_themes(session: Session, product: str | None, *, llm=None, days: int 
         return display_themes(raw, preferred_slugs=preferred)
 
     now = as_of or reference_now(session, product)
-    key = f"themes:{product or '_'}:{days}:{limit}:{package_name or '_'}"
+    raw_key = f"themes:{product or '_'}:{days}:{limit}:{package_name or '_'}"
+    if len(raw_key) > 64:
+        import hashlib
+        key = "themes:" + hashlib.sha256(raw_key.encode()).hexdigest()[:32]
+    else:
+        key = raw_key
     fp = _fingerprint(session, product, days, now)
 
     if not force:

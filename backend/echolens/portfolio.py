@@ -587,7 +587,7 @@ def portfolio_brief(session: Session, as_of: datetime | None = None,
 
     now = as_of or datetime.now(timezone.utc)
     since = now - timedelta(days=7)
-    board = portfolio(session, now, demo_only)
+    board = stored_portfolio(session, now, demo_only)
 
     per_product, problems, fixes, regressions = [], [], [], []
     products = visible_products(session, demo_only)
@@ -664,8 +664,8 @@ def transfer_stats(session: Session) -> dict:
     """
     import statistics
 
-    def iters(inv) -> int | None:
-        raw = (inv.budget_json or {}).get("iterations")
+    def iters(budget_json) -> int | None:
+        raw = (budget_json or {}).get("iterations")
         if raw is None:
             return None
         try:
@@ -674,11 +674,12 @@ def transfer_stats(session: Session) -> dict:
             return None
 
     seeded, cold = [], []
-    for inv in session.scalars(select(Investigation)).all():
-        n = iters(inv)
+    for budget_json, seed_pattern in session.execute(
+            select(Investigation.budget_json, Investigation.seeded_from_pattern)).all():
+        n = iters(budget_json)
         if n is None or n <= 0:
             continue
-        seed = inv.seeded_from_pattern or {}
+        seed = seed_pattern or {}
         (seeded if seed.get("cross_product") else cold).append(n)
 
     med_s = statistics.median(seeded) if seeded else None

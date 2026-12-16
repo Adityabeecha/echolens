@@ -251,11 +251,13 @@ def detect_volume_spike(session: Session, as_of: datetime | None = None,
     as_of = as_of or reference_now(session, product)
     win = win or Windows()
     start = as_of - timedelta(days=win.baseline + win.recent)
-    stmt = select(Review).where(Review.rating == 1, Review.created_at >= start)
+    end_dt = as_of + timedelta(days=1)
+    stmt = select(Review.created_at).where(
+        Review.rating == 1, Review.created_at >= start, Review.created_at <= end_dt)
     if product:
         stmt = stmt.where(Review.product == product)
     rows = session.scalars(stmt).all()
-    series = _daily_counts(rows, lambda r: r.created_at.date(), start, as_of)
+    series = _daily_counts(rows, lambda dt: dt.date(), start, as_of)
     if len(series) <= win.recent:
         return None
     baseline, recent = series[:-win.recent], series[-win.recent:]
@@ -322,14 +324,16 @@ def detect_rating_drop(session: Session, as_of: datetime | None = None,
     as_of = as_of or reference_now(session, product)
     win = win or Windows()
     start = as_of - timedelta(days=win.baseline + win.recent)
-    stmt = select(Review).where(Review.created_at >= start)
+    end_dt = as_of + timedelta(days=1)
+    stmt = select(Review.created_at, Review.rating).where(
+        Review.created_at >= start, Review.created_at <= end_dt)
     if product:
         stmt = stmt.where(Review.product == product)
-    rows = session.scalars(stmt).all()
+    rows = session.execute(stmt).all()
     daily: dict = defaultdict(list)
-    for r in rows:
-        if start.date() <= r.created_at.date() <= as_of.date():
-            daily[r.created_at.date()].append(r.rating)
+    for created_at, rating in rows:
+        if start.date() <= created_at.date() <= as_of.date():
+            daily[created_at.date()].append(rating)
     # Split by DATE, not by row index. Slicing `series[-recent:]` took the last
     # 7 days-that-happened-to-have-reviews, which on a sparse corpus can span
     # months — while the description still claimed "the last 7 days".

@@ -104,19 +104,17 @@ class AskResult:
 
 
 def _knowledge(session: Session, product_id: int | None) -> list[tuple[Finding, Investigation]]:
-    from sqlalchemy import select
+    from sqlalchemy import or_, select
 
-    stmt = select(Finding)
+    stmt = (
+        select(Finding, Investigation)
+        .join(Investigation, Investigation.id == Finding.investigation_id)
+        .where(or_(Investigation.status == "resolved", Finding.status == "approved"))
+        .order_by(Finding.id.desc())
+    )
     if product_id is not None:
         stmt = stmt.where(Finding.product_id == product_id)
-    out = []
-    for f in session.scalars(stmt.order_by(Finding.id.desc())).all():
-        inv = session.get(Investigation, f.investigation_id)
-        if inv is None:
-            continue
-        if inv.status == "resolved" or f.status == "approved":
-            out.append((f, inv))
-    return out
+    return [(f, inv) for f, inv in session.execute(stmt).all()]
 
 
 def _findings_block(rows: list[tuple[Finding, Investigation]]) -> str:

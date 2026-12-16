@@ -29,20 +29,33 @@ interface Props {
 export function Today({ productName, onOpenCase, onGoCases, onGoSources, onGoPlan, onAddProduct,
   onSignIn, reloadKey, bumpReload }: Props) {
   const productId = getActiveProduct();
-  const cases = useAsync(() => api.cases(), [productId, reloadKey]);
-  const portfolio = useAsync(() => api.portfolio(), [productId, reloadKey]);
-  const fixwatch = useAsync(() => api.fixwatch(), [productId, reloadKey]);
-  const live = useAsync(() => api.liveInvestigations(), [productId, reloadKey]);
-  const snapshot = useAsync(() => api.snapshot(), [productId, reloadKey]);
-  const sources = useAsync(() => api.sources(), [productId, reloadKey]);
-  const brief = useAsync(() => api.brief(), [productId, reloadKey]);
-  const requests = useAsync(() => api.backlogPlan(undefined, "requests"), [productId, reloadKey]);
+  const cases = useAsync(() => api.cases(), [productId, reloadKey], { key: "cases", staleTime: 15_000 });
+  const portfolio = useAsync(() => api.portfolio(), [productId, reloadKey], { key: "portfolio", staleTime: 30_000 });
+  const fixwatch = useAsync(() => api.fixwatch(), [productId, reloadKey], { key: "fixwatch", staleTime: 30_000 });
   const rows = cases.data?.cases ?? [];
+  const running = rows.filter(r => r.status === "running");
+  const queued = rows.filter(r => r.status === "queued");
+  const hasActiveWork = running.length + queued.length > 0;
+  const live = useAsync(
+    () => (hasActiveWork ? api.liveInvestigations() : Promise.resolve({ investigations: [] })),
+    [productId, reloadKey, hasActiveWork],
+    { key: "live-investigations" },
+  );
+  const snapshot = useAsync(() => api.snapshot(), [productId, reloadKey], { key: "snapshot", staleTime: 30_000 });
+  const sources = useAsync(() => api.sources(), [productId, reloadKey], { key: "sources", staleTime: 30_000 });
+  const brief = useAsync(() => api.brief(), [productId, reloadKey], { key: "brief", staleTime: 30_000 });
+  const requests = useAsync(() => api.backlogPlan(undefined, "requests"), [productId, reloadKey], { key: "backlog-requests", staleTime: 30_000 });
   const watches = fixwatch.data?.watches ?? [];
   const problems = openProblems(rows, watches);
   const focus = problems[0];
-  const overview = useAsync(() => api.overview(focus?.id ?? undefined), [productId, reloadKey, focus?.id]);
-  const timeline = useAsync(() => api.timeline(30), [productId, reloadKey]);
+  // Wait for cases to resolve before requesting focus overview so we don't
+  // fire a wasted GET /today/overview with focus=undefined first.
+  const overview = useAsync(
+    () => (cases.data ? api.overview(focus?.id ?? undefined) : Promise.resolve(null)),
+    [productId, reloadKey, cases.data != null, focus?.id],
+    { key: "today-overview", staleTime: 20_000 },
+  );
+  const timeline = useAsync(() => api.timeline(30), [productId, reloadKey], { key: "timeline-30", staleTime: 30_000 });
   const metrics = overview.data?.focus?.investigation_id === focus?.id ? overview.data?.focus ?? null : null;
   const [spec, setSpec] = useState<RequestPlanItem | null>(null);
   const [cancelling, setCancelling] = useState<number | null>(null);
@@ -66,10 +79,8 @@ export function Today({ productName, onOpenCase, onGoCases, onGoSources, onGoPla
   const sourceNote = broken.length
     ? `${broken.length} ${plural(broken.length, "source")} couldn't be read; the rest are up to date.`
     : "Some feedback is out of date. Check your sources before calling this a quiet day.";
-  const running = rows.filter(r => r.status === "running");
-  const queued = rows.filter(r => r.status === "queued");
   const decisions = problems.filter(r => ["needs_review", "needs_human", "regressed"].includes(r.status)).length;
-  const loading = cases.loading || portfolio.loading || fixwatch.loading || sources.loading || (overview.loading && !metrics);
+  const loading = cases.loading || (portfolio.loading && !hasData);
   const requestRows = [...(requests.data?.proposed ?? []), ...(requests.data?.deferred ?? [])]
     .filter((r): r is RequestPlanItem => r.kind === "request");
   const fixes = overview.data?.confirmed_fixes ?? [];

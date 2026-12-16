@@ -1,15 +1,29 @@
+# Multi-stage build: compile native wheels in builder, keep runtime image slim.
+FROM python:3.11-slim AS builder
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential libpq-dev && rm -rf /var/lib/apt/lists/*
+
+# Install pinned dependencies before copying source so code edits hit layer cache.
+COPY pyproject.toml constraints.txt ./
+RUN mkdir -p echolens && touch echolens/__init__.py && \
+    pip install --no-cache-dir --prefix=/install -c constraints.txt . && \
+    rm -rf echolens
+
+
 FROM python:3.11-slim
 
 WORKDIR /app
 
-# System deps for psycopg2 + bcrypt build
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential libpq-dev && rm -rf /var/lib/apt/lists/*
+    libpq5 && rm -rf /var/lib/apt/lists/*
 
+COPY --from=builder /install /usr/local
 COPY pyproject.toml constraints.txt ./
 COPY echolens ./echolens
-# Pinned: the image gets exactly the versions the tests passed with.
-RUN pip install --no-cache-dir -c constraints.txt -e .
+RUN pip install --no-cache-dir --no-deps -e .
 
 ENV ECHOLENS_ENV=production
 EXPOSE 8000

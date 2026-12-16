@@ -40,7 +40,7 @@ function ancestors(el: HTMLElement, area: Bounds) {
 
 function place(el: HTMLElement, card: Box, area: Bounds, header: boolean) {
   const r = el.getBoundingClientRect();
-  if (!r.height || !r.width) return null;
+  if (!r.height || !r.width || card.height > area.bottom - area.top + 0.5) return null;
   const {bounds, scroll} = header ? {bounds:{...area, top:0}, scroll:null} : ancestors(el, area);
   const low = bounds.top + pad, high = bounds.bottom - r.height - pad;
   const side = r.right + gap + card.width <= area.right ? r.right + gap

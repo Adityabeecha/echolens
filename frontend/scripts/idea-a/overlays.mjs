@@ -61,17 +61,24 @@ export async function menuScreens(scene){
   await scene(80,async(p,take)=>{
     await visit(p,'/p/1/cases/1',['.cv-screen[data-citations-ready=true]']);
     await button(p,/show exhibit C/i).click();
-    await stable(p,['.cv-sheet']);
+    await stable(p,['.cv-sheet','.cv-related-reviews .dot-chart','.cv-sheet [data-cited="C"]']);
+    assert.match(await p.locator('.cv-sheet figcaption').innerText(),/negative reviews\s*\[\s*22/i);
     assert.match(await p.locator('.cv-sheet').innerText(),/sync crashes/i);
-    await take('Case #1 → Cited crash issue',{selectors:['.cv-sheet'],expected:/exhibits/i});
+    await take('Case #1 → Cited crash issue',{selectors:['.cv-sheet','.cv-related-reviews .dot-chart'],expected:/copy quote/i});
   });
   await scene(81,async(p,take)=>{
     await visit(p,'/p/1/today',['.today-focus']);
     const summary=p.locator('summary').filter({hasText:/why health/i});
     await summary.click();
-    await stable(p,['.today-health']);
+    await stable(p,['.today-health','.health-plot','.health-factor']);
     await summary.evaluate(el=>el.scrollIntoView({block:'start',behavior:'instant'}));
-    await take('Today → Why health',{selectors:['.today-health'],expected:/average rating/i});
+    const end=await p.locator('.today-focus').evaluate(el=>el.getBoundingClientRect().bottom);
+    assert(end<=await summary.evaluate(el=>el.getBoundingClientRect().top),'Problem covers health');
+    await take('Today → Why health',{selectors:['.today-health','.health-plot'],expected:/average rating/i});
+    const slider=p.getByRole('slider',{name:'Inspect a week'});
+    const last=await slider.getAttribute('aria-valuetext');
+    await slider.press('Home');
+    assert.notEqual(await slider.getAttribute('aria-valuetext'),last);
   });
 }
 

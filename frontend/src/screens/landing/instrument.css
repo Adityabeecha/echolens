@@ -26,8 +26,8 @@
 .instrument-actions { margin:2vw 0 4.5vw; display:flex; flex-wrap:wrap; gap:1.4vw; font-size:clamp(12px,1.16vw,17px); }
 .plate small { display:block; border-top:1px solid; padding-top:1vw; margin-top:auto; font-size:clamp(10px,.93vw,14px); }
 .instrument-art { border-left:1px solid var(--el-edge); display:grid; align-items:center; overflow:hidden;
-  --receiver:url(/receiver-silver.png); --shadow:#211f1959; background:radial-gradient(ellipse at 48% 44%,#fff9,transparent 70%); }
-[data-theme=dark] .instrument-art { --receiver:url(/receiver-graphite.png); --shadow:#000a;
+  --receiver:url(/receiver-silver.webp); --shadow:#211f1959; background:radial-gradient(ellipse at 48% 44%,#fff9,transparent 70%); }
+[data-theme=dark] .instrument-art { --receiver:url(/receiver-graphite.webp); --shadow:#000a;
   background:radial-gradient(ellipse at 48% 44%,#383d41,transparent 78%); }
 .instrument-art::before { content:""; aspect-ratio:1.025; width:100%; background:var(--receiver) 50% 34% / 99% auto no-repeat; filter:drop-shadow(.5vw .95vw .85vw var(--shadow)); }
 .plate-band { padding:var(--pad); border-bottom:1px solid; }

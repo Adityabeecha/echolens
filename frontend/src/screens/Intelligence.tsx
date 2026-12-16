@@ -21,6 +21,7 @@ export interface IntelligenceProps {
 }
 export function Intelligence({ productName, sectionParam, onSection, view, onView, onOpenInvestigation, onGoCases }: IntelligenceProps) {
   const [verifiedCount, setVerifiedCount] = useState<number | null>(null);
+  const [brainOpen, setBrainOpen] = useState(false);
   const compact = useMediaQuery('(max-width: 940px)');
   const section = learnedSection('?section=' + (sectionParam || ''), view);
   const shortLabels = { fixes: 'Fixes', rules: 'Rules', accuracy: 'Accuracy', honesty: 'Checks' };
@@ -46,9 +47,9 @@ export function Intelligence({ productName, sectionParam, onSection, view, onVie
         </div>
         {view==='fixes' ? <FixArchive onOpen={id=>onOpenInvestigation(id,'resolved')}/> :
         <Patterns embedded onPatternCount={setVerifiedCount} onOpenInvestigation={onOpenInvestigation} onGoMemory={() => onView('map')} onGoCases={onGoCases} />}
-        <details className="learned-history">
+        <details className="learned-history" onToggle={e => { if (e.currentTarget.open) setBrainOpen(true); }}>
           <summary>Explore this product’s history & check a change</summary>
-          <Brain embedded onOpenInvestigation={onOpenInvestigation} onGoCases={onGoCases} onGoPatterns={() => onView('fixes')} onBack={() => onView('map')} backLabel="" />
+          {brainOpen && <Brain embedded onOpenInvestigation={onOpenInvestigation} onGoCases={onGoCases} onGoPatterns={() => onView('fixes')} onBack={() => onView('map')} backLabel="" />}
         </details>
       </>}
       {section === 'rules' && <TeamRules productName={productName} onOpenInvestigation={onOpenInvestigation} />}

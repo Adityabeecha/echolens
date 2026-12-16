@@ -160,10 +160,14 @@ def _report_subject(topic: str) -> str | None:
     return subject
 
 
-def draft_reply(topic: str, fixed_version: str | None, fix_confirmed: bool) -> str:
+def draft_reply(topic: str, fixed_version: str | None, fix_confirmed: bool, *, tone: str = "warm") -> str:
     """Acknowledge the report without promising work, timing or a fix."""
     subject = _report_subject(topic)
     intro = f"Thanks for reporting {subject}." if subject else "Thanks for letting us know."
+    if tone == "formal":
+        intro = f"Thank you for bringing {subject} to our attention." if subject else "Thank you for your feedback."
+    elif tone == "concise":
+        intro = "Thanks for the report."
     version = (fixed_version or "").strip().lstrip("vV")
     if not re.fullmatch(r"\d[\w.+-]{0,39}", version):
         version = ""
@@ -174,8 +178,16 @@ def draft_reply(topic: str, fixed_version: str | None, fix_confirmed: bool) -> s
         status = f"We made a change in v{version} that may help."
     else:
         details = "" if subject and re.search(r"\bv\d+\.", subject) else "your app version, "
+        if tone == "concise":
+            return f"{intro} Please share {details}your device model and the steps to reproduce the issue."
+        if tone == "formal":
+            return f"{intro} Could you share {details}your device model and the steps that led to the issue?"
         return (f"{intro} Could you tell us {details}which device you used "
                 "and what you were doing when it happened?")
+    if tone == "concise":
+        return f"{intro} {status} Please update and let us know if the issue persists."
+    if tone == "formal":
+        return f"{intro} {status} Please update the app and let us know if you experience the issue again."
     return f"{intro} {status} Please update the app and reply here if this happens again."
 
 
@@ -263,6 +275,10 @@ def reply_drafts(session: Session, finding: Finding, llm=None) -> dict:
         "fixed_in_version": fixed_version, "fix_confirmed": confirmed, "topic": topic,
         "total": len(reviews), "shown": len(drafts), "skipped_on_fixed_version": skipped,
         "drafts": drafts, "translation_note": TRANSLATION_NOTE,
+        # No additional model calls. Keep custom writing and translations paired
+        # with their original text. Alternate wording is for English templates only.
+        "english_tones": {tone: draft_reply(topic, fixed_version, confirmed, tone=tone)
+                          for tone in ("concise", "formal")} if llm is None and drafts else None,
         "draft_only": True, **_store_links(product),
     }
 

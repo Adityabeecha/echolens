@@ -1,5 +1,5 @@
 import type { ProductDecision } from "../../api";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { CommentNode, api, canReview } from "../../api";
 import { useAsync } from "../../hooks";
 import { Button, Centered, EmptyState, ErrorState } from "../../ui";
@@ -22,6 +22,15 @@ export function DiscussionTab({ caseId, decision }: { caseId: number; decision?:
   const [busy, setBusy] = useState(false);
   const [postError, setPostError] = useState<string | null>(null);
   const mayPost = canReview();
+  const field = useRef<HTMLTextAreaElement>(null);
+  const trigger = useRef<HTMLElement | null>(null);
+
+  function startReply(id: number) {
+    trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setReplyTo(id);
+    field.current?.focus({preventScroll:true});
+    requestAnimationFrame(() => field.current?.closest(".disc-composer")?.scrollIntoView({block:"nearest"}));
+  }
 
   const submit = async () => {
     const body = draft.trim();
@@ -77,7 +86,7 @@ export function DiscussionTab({ caseId, decision }: { caseId: number; decision?:
           />
         ) : (
           comments.map((c) => (
-            <Thread key={c.id} node={c} onReply={mayPost ? setReplyTo : undefined} activeReply={replyTo} />
+            <Thread key={c.id} node={c} onReply={mayPost ? startReply : undefined} activeReply={replyTo} />
           ))
         )}
       </div>
@@ -87,10 +96,14 @@ export function DiscussionTab({ caseId, decision }: { caseId: number; decision?:
           {replyTo != null && (
             <div className="disc-replying">
               <span>REPLYING TO COMMENT #{replyTo}</span>
-              <button type="button" onClick={() => setReplyTo(null)}>Cancel</button>
+              <button type="button" onClick={() => {
+                setReplyTo(null);
+                trigger.current?.focus();
+              }}>Cancel</button>
             </div>
           )}
           <textarea
+            ref={field}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -100,7 +113,7 @@ export function DiscussionTab({ caseId, decision }: { caseId: number; decision?:
               }
             }}
             aria-label="Write a comment"
-            placeholder="ADD COMMENT // USE @NAME TO MENTION A TEAMMATE…"
+            placeholder="Add a comment or use @name to mention a teammate…"
             rows={3}
           />
           {postError && <div className="disc-error" role="alert">{postError}</div>}

@@ -1,6 +1,7 @@
 import { CaseRow, Freshness, Overview, PortfolioProduct, Snapshot, WeeklyBrief } from "../../api";
 import { ago, plural } from "../../format";
-import { Button, RatingTrend } from "../../ui";
+import { Button } from "../../ui";
+import { HealthFactors, RatingHistory } from "./HealthReadout";
 import { plainWords } from "./model";
 
 export function WeeklyUpdate({ brief, error, onRetry, onOpen, spikes = 0 }: {
@@ -38,19 +39,19 @@ export function HealthDetails({ product, snapshot, overview, onOpen }: {
     <div className="today-health">
       {!product ? <p className="today-muted">Health isn't available yet. Check your sources and try again.</p>
         : !product.has_data ? <p className="today-muted">Connect feedback so EchoLens can measure how your product is doing.</p>
-        : <><p className="today-muted">{product.reasons.length ? product.reasons.slice(0, 3).map(r => plainWords(r.text)).join("; ") : "No unfixed high-severity problems or new review spikes are pushing health down."}</p>
+        : <>
+          {snapshot && <RatingHistory snapshot={snapshot} />}
+          <HealthFactors product={product} />
           {product.top_problem && <Button variant="quiet" onClick={() => onOpen(product.top_problem!.investigation_id)}>
             Top problem in health: {plainWords(product.top_problem.summary)}</Button>}
-          {snapshot && snapshot.weekly.length > 0 && <div><RatingTrend weekly={snapshot.weekly}
-            releases={overview?.releases ?? []} color="var(--el-ink)" width={240} height={48}
-            title={`Average rating over ${snapshot.weekly.length} weeks; higher is better`} /><span className="today-muted">Average rating over {snapshot.weekly.length} weeks · higher is better</span></div>}
           {breakdown && <>
+            <h3>03 // Rating changes by problem</h3>
             <p className="today-muted">{breakdown.delta != null ? `Rating ${breakdown.delta >= 0 ? "rose" : "fell"} ${Math.abs(breakdown.delta).toFixed(2)} stars: ${breakdown.rating_prior?.toFixed(2)} → ${breakdown.rating_now?.toFixed(2)}, last ${breakdown.window.recent_days} days vs prior ${breakdown.window.prior_days}.` : breakdown.reason ?? "More reviews are needed for a rating comparison."}</p>
             {breakdown.parts.map((p, i) => <div className="today-health__part" key={`${p.theme_id}-${i}`}>
               {p.case_id != null ? <Button variant="quiet" onClick={() => onOpen(p.case_id!)}>{plainWords(p.label)} · problem #{p.case_id}</Button> : <strong>{plainWords(p.label)}</strong>}
-              <span>{p.contribution > 0 ? "+" : ""}{p.contribution.toFixed(2)}★ {p.contribution < 0 ? "worse" : "better"}</span>
+              <span>{p.contribution > 0 ? "+" : ""}{p.contribution.toFixed(2)}★ {p.contribution < 0 ? "worse" : p.contribution > 0 ? "better" : "unchanged"}</span>
             </div>)}
-            {breakdown.parts.length > 0 && <p className="today-muted">Estimated contributions to the rating change. Reviews can describe more than one problem; these grouped parts add up to the overall change.</p>}
+            {breakdown.parts.length > 0 && <p className="today-muted">Estimated contributions to the rating change. Reviews can describe more than one problem. These grouped estimates add up to the overall change.</p>}
           </>}
         </>}
     </div>

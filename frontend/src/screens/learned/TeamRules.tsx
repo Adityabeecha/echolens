@@ -20,7 +20,7 @@ export function TeamRules({ productName, onOpenInvestigation }: { productName: s
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [showRetired, setShowRetired] = useState(false);
+  const [showRetired, setShowRetired] = useState(true);
   const [undoId, setUndoId] = useState<number | null>(null);
   const editable = canReview() && !isGuest();
   useEffect(() => { if (data) setRules(data.rules); }, [data]);
@@ -53,7 +53,8 @@ export function TeamRules({ productName, onOpenInvestigation }: { productName: s
     <div className="learned-row"><Button variant="primary" type="submit" loading={busy} disabled={!draft.trim()}>{editing != null ? 'Save rule' : 'Add rule'}</Button><Button type="button" disabled={busy} onClick={() => { setAdding(false); setEditing(null); setDraft(''); setSaveError(null); }}>Cancel</Button></div>
   </form>;
   return <section className="learned-stack" aria-label="Rules you’ve taught it">
-    <div><SerifHeadline as="h2" size="section">{rules.filter(rule=>rule.status === 'active').length} active rules</SerifHeadline><p className="learned-intro">Rules guide investigations for {productName || 'this product'}. Each conclusion still needs supporting exhibits.</p></div>
+    <div><SerifHeadline as="h2" size="section">{rules.filter(rule=>rule.status === 'active').length} active rules · {rules.filter(rule=>rule.status === 'retired').length} retired</SerifHeadline><p className="learned-intro">Rules guide investigations for {productName || 'this product'}. Each conclusion still needs supporting exhibits.</p></div>
+    {rules.some(rule => rule.status === 'retired') && <label className="learned-meta learned-row"><input type="checkbox" checked={showRetired} onChange={event => setShowRetired(event.target.checked)} />Show retired rules</label>}
     {!editable && <p className="learned-meta">{isGuest() ? 'Sign in as a reviewer to add, edit or retire rules.' : 'A reviewer or admin can add, edit or retire rules.'}</p>}
     {editable && !adding && editing == null && <div><Button variant="primary" onClick={() => { setAdding(true); setDraft(''); setSaveError(null); }}>Add a rule</Button></div>}
     {adding && <Panel title="Teach it a rule" tone="inset">{form}</Panel>}
@@ -67,8 +68,8 @@ export function TeamRules({ productName, onOpenInvestigation }: { productName: s
             onClick={() => { setAdding(true); setEditing(null); setDraft(text); setSaveError(null); }}>{text}</Button>)}
         </span>}
       </EmptyState>}
-      {rules.filter((rule) => showRetired || rule.status === 'active').map((rule) => <article key={rule.id} className="learned-rule">
-        <div className="learned-row"><strong>Rule #{rule.id}</strong><span className="learned-hint">{rule.origin === 'correction' ? 'Human correction · hint only' : 'Team rule · hint only'}</span>{rule.status === 'retired' && <span className="learned-meta">Retired</span>}</div>
+      {rules.filter((rule) => showRetired || rule.status === 'active' || editing === rule.id).map((rule) => <article key={rule.id} className="learned-rule" data-state={rule.status}>
+        <div className="learned-row"><strong>Rule #{rule.id}</strong><span className="learned-hint">{rule.origin === 'correction' ? 'Human correction · hint only' : 'Team rule · hint only'}</span><span className="learned-meta">{rule.status === 'retired' ? '[ ○ Retired ]' : '[ ● Active ]'}</span></div>
         {editing === rule.id ? form : <p className="learned-rule-text">{rule.text}</p>}
         <p className="learned-meta">{rule.author || 'Author not recorded'} · Added {friendlyDate(rule.created_at)}{rule.updated_at !== rule.created_at ? ` · Updated ${friendlyDate(rule.updated_at)}` : ''} · {productName || 'This product'}</p>
         <div className="learned-row" style={{ marginTop: 12 }}>
@@ -76,7 +77,6 @@ export function TeamRules({ productName, onOpenInvestigation }: { productName: s
           {editable && editing == null && !adding && <><Button size="sm" disabled={busy} onClick={() => { setEditing(rule.id); setDraft(rule.text); setSaveError(null); }}>Edit</Button><Button size="sm" disabled={busy} onClick={() => void update(rule.id, { status: rule.status === 'active' ? 'retired' : 'active' })}>{rule.status === 'active' ? 'Retire rule' : 'Restore rule'}</Button></>}
         </div>
       </article>)}
-      {rules.some((rule) => rule.status === 'retired') && <label className="learned-meta learned-row"><input type="checkbox" checked={showRetired} onChange={(event) => setShowRetired(event.target.checked)} />Show retired rules</label>}
     </>}
   </section>;
 }

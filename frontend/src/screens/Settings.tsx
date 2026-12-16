@@ -12,6 +12,38 @@ import { CostsSection, HonestySection, IntegrationsSection, SensitivitySection }
 import { AccountSection, TeamSection } from "./settings/AccountSections";
 import "./settings/ps.css";
 
+function ConfidenceScale({ label, value }: { label: string; value: number }) {
+  const percent = Math.round(value * 100);
+  return <div className="ps-scale">
+    <div>{label} <strong>[ {percent}% ]</strong></div>
+    <div className="ps-scale__track" role="meter" aria-label={label}
+      aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+      <span style={{ width: percent + "%" }} />
+    </div>
+    <div className="ps-scale__ticks" aria-hidden>
+      {Array.from({length:11}, (_, i) => <span key={i}>{i * 10}%</span>)}
+    </div>
+  </div>;
+}
+
+function ConfidenceThresholds() {
+  const { data, error, reload } = useAsync(() => api.guardsConfig(), []);
+  return <section className="ps-panel ps-thresholds" aria-labelledby="thresholds-title">
+    <header><h2 id="thresholds-title">Confidence thresholds</h2><span>[ Read only ]</span></header>
+    {error ? <div>Unable to read the thresholds. <Button onClick={reload}>Retry</Button></div>
+      : !data ? <Skeleton rows={2} height={64} /> : <>
+        <ConfidenceScale label="Confirmation floor" value={data.two_source.support_confidence} />
+        <p>Confirmation also requires at least {data.two_source.min_items} pieces of evidence from {data.two_source.min_sources} independent sources.
+          {" "}A single source caps confidence at {Math.round(data.single_source_cap * 100)}%.</p>
+        {data.insufficient_confidence != null && <>
+          <ConfidenceScale label="Human review floor" value={data.insufficient_confidence} />
+          <p>When the investigation budget runs out, unresolved cases at or above this level go to a reviewer.
+            Below it, EchoLens reports insufficient evidence.</p>
+        </>}
+      </>}
+  </section>;
+}
+
 interface Props {
   product: ProductRow | null;
   onGoCosts: () => void;
@@ -59,6 +91,7 @@ export function Settings({
       return (
         <div className="ps-sections">
           <SerifHeadline as="h1" size="page">Confidence calibration</SerifHeadline>
+          <ConfidenceThresholds />
           <Calibration embedded onGoCases={() => onGoReview?.()} />
         </div>
       );

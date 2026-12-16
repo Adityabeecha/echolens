@@ -14,7 +14,9 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
-from echolens.config import MIN_DISTINCT_SOURCES, MIN_INDEPENDENT_EVIDENCE, SUPPORT_CONFIDENCE
+from echolens.config import (
+    INSUFFICIENT_CONFIDENCE, MIN_DISTINCT_SOURCES, MIN_INDEPENDENT_EVIDENCE, SUPPORT_CONFIDENCE,
+)
 from echolens.db.models import (
     EvidenceRow, Finding, HypothesisRow, Investigation, LLMCall, QueuedInvestigation,
     Release, Review, TraceStep)
@@ -172,6 +174,7 @@ def guard_config() -> dict:
     return {
         "two_source": {"min_items": MIN_INDEPENDENT_EVIDENCE, "min_sources": MIN_DISTINCT_SOURCES,
                        "support_confidence": SUPPORT_CONFIDENCE},
+        "insufficient_confidence": INSUFFICIENT_CONFIDENCE,
         "single_source_cap": guards.SINGLE_CHANNEL_CONFIDENCE_CAP,
         "temporal_order": True,
         "claim_grounding": True,

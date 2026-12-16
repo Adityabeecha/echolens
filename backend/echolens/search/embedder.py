@@ -30,6 +30,16 @@ def _tokens(text: str) -> list[str]:
     return _WORD.findall(text.lower())
 
 
+import functools
+import threading
+
+
+@functools.lru_cache(maxsize=8192)
+def _hash_token(tok: str, dim: int) -> tuple[int, float]:
+    h = int(hashlib.md5(tok.encode()).hexdigest(), 16)
+    return h % dim, 1.0 if (h >> 8) & 1 else -1.0
+
+
 class HashEmbedder:
     """Feature-hashing bag of words, L2-normalized. Deterministic."""
 
@@ -38,12 +48,11 @@ class HashEmbedder:
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         out = []
+        dim = self.dim
         for text in texts:
-            vec = [0.0] * self.dim
+            vec = [0.0] * dim
             for tok in _tokens(text):
-                h = int(hashlib.md5(tok.encode()).hexdigest(), 16)
-                idx = h % self.dim
-                sign = 1.0 if (h >> 8) & 1 else -1.0
+                idx, sign = _hash_token(tok, dim)
                 vec[idx] += sign
             norm = math.sqrt(sum(v * v for v in vec)) or 1.0
             out.append([v / norm for v in vec])
@@ -62,21 +71,25 @@ class SentenceTransformerEmbedder:  # pragma: no cover - exercised only when ins
 
 
 _cached: Embedder | None = None
+_embedder_lock = threading.Lock()
 
 
 def get_embedder() -> Embedder:
     global _cached
     if _cached is not None:
         return _cached
-    backend = settings.embedding_backend
-    if backend == "sentence-transformers":
-        try:
-            _cached = SentenceTransformerEmbedder()
+    with _embedder_lock:
+        if _cached is not None:
             return _cached
-        except Exception:
-            pass  # fall back to hashing if the heavy dep is missing
-    _cached = HashEmbedder()
-    return _cached
+        backend = settings.embedding_backend
+        if backend == "sentence-transformers":
+            try:
+                _cached = SentenceTransformerEmbedder()
+                return _cached
+            except Exception:
+                pass  # fall back to hashing if the heavy dep is missing
+        _cached = HashEmbedder()
+        return _cached
 
 
 def cosine(a: list[float], b: list[float]) -> float:

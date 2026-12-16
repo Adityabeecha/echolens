@@ -52,6 +52,7 @@ writeFileSync(".vercel/output/config.json", JSON.stringify({
     // The API keeps its own paths; the frontend calls them under /api.
     { src: "^/api/(.*)$", dest: `${origin}/$1` },
     { src: "^/(.*)$", headers, continue: true },
+    { src: "^/assets/(.*)$", headers: { "Cache-Control": "public, max-age=31536000, immutable" }, continue: true },
     { handle: "filesystem" },
     // Anything that is not a built file is a client-side route.
     { src: "^/(.*)$", dest: "/index.html" },

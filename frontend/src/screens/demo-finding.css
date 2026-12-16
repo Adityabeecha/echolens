@@ -18,6 +18,8 @@
 .ask-example .from-lens { gap:14px; }
 .ask-example .from-lens header span:last-child,.sample-actions b { color:var(--el-green); }
 .ask-example h2 { margin:0; font:650 clamp(19px,1.65vw,25px)/1.21 var(--el-font); letter-spacing:-.025em; }
+.sample-followup p { margin:0; font:450 15px/1.5 var(--el-font); }
+.sample-followup button { padding:6px 0; background:none; color:var(--el-stamp-red); text-decoration:underline; border:0; font:600 13px/1.4 var(--el-mono); }
 .guided-example { margin-block:18px; display:grid; gap:20px; overflow-wrap:anywhere; }
 .guided-example h1 { max-width:32ch; margin:8px 0 0; }
 .guided-example section { position:relative; border:var(--rule); padding:18px; background:var(--el-soft); border-radius:6px; display:grid; gap:18px; }

@@ -62,6 +62,21 @@ class TTLCache:
 
 # One cache for every fingerprinted computation; keys are namespaced by caller.
 _FINGERPRINTED = TTLCache(ttl=600, maxsize=256)
+_FLIGHT_GUARD = threading.Lock()
+_IN_FLIGHT: dict[Hashable, threading.Lock] = {}
+
+
+def _key_lock(key: Hashable) -> threading.Lock:
+    with _FLIGHT_GUARD:
+        lock = _IN_FLIGHT.get(key)
+        if lock is None:
+            if len(_IN_FLIGHT) >= 512:
+                # Evict unlocked entries to keep the lock table bounded.
+                for k in [k for k, v in _IN_FLIGHT.items() if not v.locked()]:
+                    _IN_FLIGHT.pop(k, None)
+            lock = threading.Lock()
+            _IN_FLIGHT[key] = lock
+        return lock
 
 
 def db_token(bind) -> str:
@@ -84,14 +99,18 @@ def db_token(bind) -> str:
 
 def fingerprinted(session, key: Hashable, fingerprint: Hashable, compute: Callable[[], Any]):
     """`compute()`'s result, reused while `fingerprint` is unchanged (≤10 min).
-    Scoped to the session's database."""
-    key = (db_token(session), key)
-    hit = _FINGERPRINTED.get(key, _MISSING)
+    Scoped to the session's database, with per-key singleflight coalescing."""
+    scoped = (db_token(session), key)
+    hit = _FINGERPRINTED.get(scoped, _MISSING)
     if hit is not _MISSING and hit[0] == fingerprint:
         return hit[1]
-    value = compute()
-    _FINGERPRINTED.set(key, (fingerprint, value))
-    return value
+    with _key_lock(scoped):
+        hit = _FINGERPRINTED.get(scoped, _MISSING)
+        if hit is not _MISSING and hit[0] == fingerprint:
+            return hit[1]
+        value = compute()
+        _FINGERPRINTED.set(scoped, (fingerprint, value))
+        return value
 
 
 def clear_all() -> None:

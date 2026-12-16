@@ -66,6 +66,12 @@ export function DemoFinding({ productId, onOpen, guided, onSignIn }: DemoProps) 
       <div className="sample-reading">{sources}{signal}</div>
       {link}
     </article>
+    {(rejected || action) && <article className="ask-message sample-followup">
+      <header>[ Sample follow-up · Case #{id} ]</header>
+      <div className="ask-text">{rejected ? "Which explanation was ruled out?" : "What should the team check next?"}</div>
+      <p>{rejected?.statement ?? action?.action}</p>
+      <button type="button" onClick={() => onOpen(id)}>Check the original finding →</button>
+    </article>}
   </section>;
   return <article className="guided-example" data-sample-case={id}>
     <div className="sample-strip"><span>● Guided example · From customer reports to a recommendation</span>

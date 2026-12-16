@@ -11,24 +11,23 @@ import { Logo } from "./components/Logo";
 import { AskDrawer, isAskShortcut } from "./components/AskDrawer";
 import { AskSession, Chat } from "./screens/Chat";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { NewCaseModal } from "./components/NewCaseModal";
-import { DeleteProductModal } from "./components/DeleteProductModal";
 import { Toasts, clearToasts, toast } from "./components/Toast";
 import { Today } from "./screens/Today";
 import { Cases } from "./screens/Cases";
 import { CaseDetail } from "./screens/CaseDetail";
-import { Landing } from "./screens/Landing";
 import { Centered } from "./ui";
 import { ThemeToggle } from "./components/ThemeToggle";
-import { FirstRunTour } from "./components/FirstRunTour";
 import { markTourSeen, tourSeen } from "./tourState";
 import { ThemeMode, applyTheme, persistTheme, resolveTheme } from "./themeMode";
 import { reportAs } from "./monitor";
 
 // Route-level code splitting. Today, Cases and the case detail are where
 // nearly every visit starts and stays, so they ship in the main bundle; the
-// rest load on first visit. A chunk that fails to load (a redeploy replaced
-// it) throws inside the ErrorBoundary below, which offers a way back.
+// rest (including Landing and rarely opened modals/tour) load on first visit.
+const Landing = lazy(() => import("./screens/Landing").then((m) => ({ default: m.Landing })));
+const NewCaseModal = lazy(() => import("./components/NewCaseModal").then((m) => ({ default: m.NewCaseModal })));
+const DeleteProductModal = lazy(() => import("./components/DeleteProductModal").then((m) => ({ default: m.DeleteProductModal })));
+const FirstRunTour = lazy(() => import("./components/FirstRunTour").then((m) => ({ default: m.FirstRunTour })));
 const Sources = lazy(() => import("./screens/Sources").then((m) => ({ default: m.Sources })));
 const Settings = lazy(() => import("./screens/Settings").then((m) => ({ default: m.Settings })));
 const Onboarding = lazy(() => import("./screens/Onboarding").then((m) => ({ default: m.Onboarding })));
@@ -174,23 +173,20 @@ function WorkspaceApp() {
     // treated as an admin and pushed into the product wizard, where every
     // action then 403'd. The server is the only authority on this; the local
     // copy is now just a cache to avoid a flash of the wrong UI.
-    api
-      .me()
-      .then((me) => { if (alive && me?.role) setRole(isGuest() ? "viewer" : me.role); })
-      .catch(() => {
-        // Fail CLOSED. Falling back to the cached role restored exactly what
-        // the comment above says was removed: a browser holding a planted or
-        // stale `echolens_role: "admin"` rendered the full admin UI whenever
-        // /auth/me failed, and a cold backend is enough to trigger that. The
-        // server still refuses the actions, so this was never an escalation —
-        // but it offered controls that could only 403, on the one failure path
-        // the fix was written for. `viewer` is the least privilege, so an
-        // unverifiable session shows the least.
-        if (alive) setRole("viewer");
-      })
-      .then(() => api.products())
-      .then((r) => {
-        if (!alive || !r) return;
+    // Parallelize /auth/me and /products to remove a serial boot RTT while
+    // preserving fail-closed role verification before routing decisions.
+    Promise.allSettled([api.me(), api.products()])
+      .then(([meRes, prodsRes]) => {
+        if (!alive) return;
+        if (meRes.status === "fulfilled" && meRes.value?.role) {
+          setRole(isGuest() ? "viewer" : meRes.value.role);
+        } else {
+          setRole("viewer");
+        }
+        if (prodsRes.status !== "fulfilled" || !prodsRes.value) {
+          throw prodsRes.status === "rejected" ? prodsRes.reason : new Error("Failed to load products");
+        }
+        const r = prodsRes.value;
         setProducts(r.products);
         setBooted(true);
 
@@ -300,7 +296,7 @@ function WorkspaceApp() {
                  () => openCase(id, "running"));
   }, [route.screen, route.id, openCase]);
 
-  useWorkWatcher(activeId, reloadKey, bumpReload, 4000, announceStarted);
+  useWorkWatcher(authed && booted ? activeId : null, reloadKey, bumpReload, 4000, announceStarted);
 
   const logout = () => {
     closeAsk();
@@ -334,9 +330,9 @@ function WorkspaceApp() {
   };
 
   if (!authed) return (
-    <>
+    <Suspense fallback={<Centered>Loading…</Centered>}>
       <Landing onAuthed={() => setAuthed(true)} themeToggle={<ThemeToggle mode={theme} onChange={setTheme} compact />} />
-    </>
+    </Suspense>
   );
 
   // Wait for the server to tell us which products exist before choosing a screen —
@@ -548,39 +544,47 @@ function WorkspaceApp() {
       </main>
 
       {deleting && (
-        <DeleteProductModal
-          product={deleting}
-          onClose={() => setDeleting(null)}
-          onDeleted={(id) => {
-            setDeleting(null);
-            const left = products.filter((p) => p.id !== id);
-            setProducts(left);
-            if (left.length === 0) {
-              // Nothing left to look at — the wizard is the only sensible screen.
-              setActiveProduct(null);
-              navigate({ screen: "onboarding", productId: null }, { replace: true });
-              return;
-            }
-            // Deleting the product you were viewing must not strand you on a
-            // dead URL, so move to a surviving one and tell the server.
-            if (id === activeId) switchProduct(left[0].id);
-            else bumpReload();
-          }}
-        />
+        <Suspense fallback={null}>
+          <DeleteProductModal
+            product={deleting}
+            onClose={() => setDeleting(null)}
+            onDeleted={(id) => {
+              setDeleting(null);
+              const left = products.filter((p) => p.id !== id);
+              setProducts(left);
+              if (left.length === 0) {
+                // Nothing left to look at — the wizard is the only sensible screen.
+                setActiveProduct(null);
+                navigate({ screen: "onboarding", productId: null }, { replace: true });
+                return;
+              }
+              // Deleting the product you were viewing must not strand you on a
+              // dead URL, so move to a surviving one and tell the server.
+              if (id === activeId) switchProduct(left[0].id);
+              else bumpReload();
+            }}
+          />
+        </Suspense>
       )}
 
       {newCaseOpen && (
-        <NewCaseModal
-          onClose={() => setNewCaseOpen(false)}
-          onStarted={(investigationId) => {
-            setNewCaseOpen(false);
-            bumpReload();
-            openCase(investigationId, "running"); // jump straight to the live trace
-          }}
-        />
+        <Suspense fallback={null}>
+          <NewCaseModal
+            onClose={() => setNewCaseOpen(false)}
+            onStarted={(investigationId) => {
+              setNewCaseOpen(false);
+              bumpReload();
+              openCase(investigationId, "running"); // jump straight to the live trace
+            }}
+          />
+        </Suspense>
       )}
       <Toasts />
-      {tourOpen && !onboarding && <FirstRunTour onClose={closeTour} onNavigate={go} onOpenCase={openCase} />}
+      {tourOpen && !onboarding && (
+        <Suspense fallback={null}>
+          <FirstRunTour onClose={closeTour} onNavigate={go} onOpenCase={openCase} />
+        </Suspense>
+      )}
     </div>
     {askOpen && <AskDrawer productId={activeId} productName={productName} onClose={closeAsk}
       returnFocus={askReturnFocus.current} onFullPage={() => { closeAsk(); go("ask"); }}

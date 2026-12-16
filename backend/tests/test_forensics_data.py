@@ -188,7 +188,13 @@ def test_investigation_payload_carries_guards_and_causal_chain():
 # ── 3. guard stats + config ─────────────────────────────────────────────
 
 def test_guard_config_is_the_constants_in_force():
+    from echolens.investigator.guards import classify_end_state
+
     cfg = guard_config()
+    floor = cfg["insufficient_confidence"]
+    assert 0 < floor < cfg["two_source"]["support_confidence"]
+    for confidence, outcome in [(floor - 0.01, "insufficient_evidence"), (floor, "needs_human")]:
+        assert classify_end_state([{"status": "active", "confidence": confidence}])[0] == outcome
     assert cfg["single_source_cap"] == 0.75 and cfg["temporal_order"] is True
     assert cfg["two_source"]["min_sources"] == 2
 
@@ -394,7 +400,9 @@ def test_routes_answer_and_live_is_not_an_id(monkeypatch):
     tc, admin = _client(monkeypatch)
     r = tc.get("/investigations/live?product_id=1")
     assert r.status_code == 200 and [x["id"] for x in r.json()["investigations"]] == [1]
-    assert tc.get("/guards/config").json()["single_source_cap"] == 0.75
+    config = tc.get("/guards/config").json()
+    assert config["single_source_cap"] == 0.75
+    assert config["insufficient_confidence"] == guard_config()["insufficient_confidence"]
     assert tc.get("/guards/stats?product_id=1").status_code == 200
     t = tc.get("/timeline?product_id=1&days=7&investigation_id=1")
     assert t.status_code == 200 and len(t.json()["series"]) == 7 and "theme" in t.json()

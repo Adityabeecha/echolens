@@ -69,7 +69,7 @@ export async function demoPages(scene,p,theme) {
       await stable(p,[prefix+'.ask-example[data-sample-case="1"]']);
       const ids=await p.locator(prefix+'[data-evidence-id]').evaluateAll(nodes=>nodes.map(el=>el.dataset.evidenceId));
       assert.deepEqual(ids,['ev_001','ev_002','ev_003']);
-      await take(drawer?'Today → Open Ask drawer':'Ask → Cited demo answer',{selectors:[prefix+'.sample-sources',prefix+'.ask-compose'],expected:/example answer/i});
+      await take(drawer?'Today → Open Ask drawer':'Ask → Cited demo answer',{selectors:[prefix+'.sample-sources',prefix+'.sample-followup',prefix+'.ask-compose'],expected:/example answer/i});
       await button(p,/open case #1/i).click();
       await p.locator('.cv-screen[data-investigation="1"]').waitFor();
     });
@@ -90,6 +90,25 @@ export async function demoPages(scene,p,theme) {
 }
 
 const tabs=['all','confirmed','hunches','requests','watching','fixed'];
+
+export async function checkComposer(p) {
+  const trigger=p.locator('.disc-reply-btn').first(), field=p.locator('.disc-composer textarea');
+  const send=button(p,/post comment/i);
+  assert(await send.isDisabled());
+  await trigger.click();
+  await stable(p,['.disc-replying','.disc-composer','.disc-composer__bar']);
+  assert(await field.evaluate(el=>el===document.activeElement));
+  await field.fill('Local unsent reply');
+  assert(await send.isEnabled());
+  const inView=await send.evaluate(el=>{
+    const r=el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+  });
+  assert(inView,'Cannot reach the post action');
+  await field.clear();
+  await button(p.locator('.disc-replying'),/cancel/i).click();
+  assert(await trigger.evaluate(el=>el===document.activeElement));
+}
 const cases={
   30:[1,'finding','.cv-section',/root-cause narrative/i],
   31:[1,'trace','.cv-trace-frame',/trace.*problem #1/i],
@@ -126,6 +145,7 @@ export async function workPages(scene) {
       if(id===5&&name==='finding')assert.equal(await p.locator('.rp-card').count(),4);
       if(name==='discussion')assert.match(await p.locator('.disc-wrap').innerText(),/decision.*fix now/i);
       await take('Case #'+id+' → '+name,{selectors:[sel,'#case-panel'],expected});
+      if(name==='discussion')await checkComposer(p);
     });
   }
   await scene(79,async(p,take)=>{
@@ -150,6 +170,14 @@ export async function workPages(scene) {
       await tab(p,/everything/i).click();
       await p.locator('[role=tab][aria-selected=true]').filter({hasText:/everything/i}).waitFor();
     }
+    if(id===47){
+      assert.equal(await p.locator('.learned-rule[data-state=active]').count(),5);
+      assert.equal(await p.locator('.learned-rule[data-state=retired]').count(),1);
+      const retired=p.getByRole('checkbox',{name:/show retired rules/i});
+      await retired.uncheck();
+      assert.equal(await p.locator('.learned-rule').count(),5);
+      await retired.check();
+    }
     await take((url.startsWith('plan')?'Plan':id===44?'Sources':'Learned')+' → '+section,{selectors:[sel],expected});
   });
   await scene(43,async(p,take)=>{
@@ -165,9 +193,22 @@ export async function workPages(scene) {
   for(const [i,label] of ['general','costs','sensitivity','honesty','integrations','calibration','account','team'].entries()){
     await scene(50+i,async(p,take)=>{
       await visit(p,'/p/1/settings'+(i?'?section='+label:''),['.ps-settings']);
+      if(label==='calibration'){
+        assert.deepEqual(await p.getByRole('meter').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-valuenow'))),['80','50']);
+      }
       const active=p.locator('[role=tab][aria-selected=true]').first();
       assert.match(await active.innerText(),new RegExp(label,'i'));
-      await take('Settings → '+label,{selectors:['.ps-settings h1'],expected:[/daily investigation limits/i,/monthly budget/i,/spike detection/i,/evidence requirements/i,/alerts/i,/confidence calibration/i,/operator profile/i,/3 members/i][i]});
+      await take('Settings → '+label,{selectors:['.ps-settings h1'],expected:[/daily investigation limits/i,/monthly budget/i,/spike detection/i,/evidence requirements/i,/alerts/i,/confidence calibration/i,/operator profile/i,/6 members/i][i]});
+      if(label==='team'){
+        assert.equal(await p.locator('.ps-member[data-role]').count(),6);
+        assert.equal(await p.locator('.ps-access.is-pending').count(),1);
+        await button(p,/filter team by role/i).click();
+        await p.getByRole('option',{name:'Viewer',exact:true}).click();
+        assert.equal(await p.locator('.ps-member').count(),3);
+        assert.equal(await p.locator('.ps-member[data-role=viewer]').count(),2);
+        await p.getByRole('searchbox',{name:/search members/i}).fill('hana');
+        assert.equal(await p.locator('.ps-member[data-role]').count(),1);
+      }
     });
   }
 }

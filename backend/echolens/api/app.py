@@ -48,7 +48,7 @@ from echolens.db.models import (
     TraceStep,
     TriageDecision,
 )
-from echolens.db.session import init_db, session_scope
+from echolens.db.session import init_db, read_session, session_scope
 from echolens.logging import get_logger
 from echolens.observability import init_sentry
 from echolens.timeutil import aware_utc
@@ -200,6 +200,63 @@ def cors_allows_credentials(origins: list[str]) -> bool:
     return bool(origins) and "*" not in origins
 
 
+from starlette.middleware.gzip import GZipMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+
+class _SseSafeGZipMiddleware:
+    """Compress JSON/text responses >= 500 B while bypassing SSE streams so
+    EventSource / chat streams flush immediately without buffering."""
+    def __init__(self, app: ASGIApp, minimum_size: int = 500):
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        if scope["type"] == "http" and scope.get("path", "").endswith("/stream"):
+            await self.app(scope, receive, send)
+            return
+        await self.gzip(scope, receive, send)
+
+
+class _RequestTimingMiddleware:
+    """Attach X-Request-ID and Server-Timing headers and log slow routes."""
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        import uuid
+        req_id = uuid.uuid4().hex[:12]
+        path = scope.get("path", "")
+        is_stream = path.endswith("/stream")
+        t0 = time.perf_counter()
+        status_code = 500
+
+        async def send_wrapper(message):
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+                dur_ms = (time.perf_counter() - t0) * 1000.0
+                headers = list(message.get("headers", []))
+                headers.append((b"x-request-id", req_id.encode("ascii")))
+                if not is_stream:
+                    headers.append((b"server-timing", f"app;dur={dur_ms:.1f}".encode("ascii")))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        finally:
+            dur_ms = (time.perf_counter() - t0) * 1000.0
+            if not is_stream and dur_ms >= 500.0:
+                log.warning("http.slow", req_id=req_id, method=scope.get("method", ""),
+                            path=path, status=status_code, dur_ms=round(dur_ms, 1))
+
+
+app.add_middleware(_SseSafeGZipMiddleware, minimum_size=500)
+app.add_middleware(_RequestTimingMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
@@ -2019,11 +2076,13 @@ async def import_feedback(file: UploadFile = File(...), channel: str = "support"
     raw = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(raw) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, f"file too large (max {MAX_UPLOAD_BYTES // (1024 * 1024)} MB)")
-    text = _upload_text(raw, file.filename)
-    try:
+    def _run_import() -> dict:
+        text = _upload_text(raw, file.filename)
         with session_scope() as session:
             return import_feedback_csv(session, text, channel=channel,
                                        product=(product or None))
+    try:
+        return await run_in_threadpool(_run_import)
     except ValueError as err:
         raise HTTPException(422, str(err))
 
@@ -2357,18 +2416,20 @@ async def import_reviews_preview(file: UploadFile = File(...), mapping: str = Fo
     raw = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(raw) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, f"file too large (max {MAX_UPLOAD_BYTES // (1024 * 1024)} MB)")
-    text = _upload_text(raw, file.filename)
-    with session_scope() as session:
-        name = product or None
-        if product_id is not None:
-            prod = _scope(session, product_id, user)
-            if prod is not None:
-                name = prod.name
-        try:
+    def _run_preview() -> dict:
+        text = _upload_text(raw, file.filename)
+        with session_scope() as session:
+            name = product or None
+            if product_id is not None:
+                prod = _scope(session, product_id, user)
+                if prod is not None:
+                    name = prod.name
             return preview_reviews_csv(session, text, product=name, source=(source or "csv"),
                                        mapping=_import_mapping(mapping))
-        except ValueError as err:
-            raise HTTPException(422, str(err))
+    try:
+        return await run_in_threadpool(_run_preview)
+    except ValueError as err:
+        raise HTTPException(422, str(err))
 
 
 @app.post("/import/reviews")
@@ -2391,19 +2452,20 @@ async def import_reviews(file: UploadFile = File(...), product: str = "", source
     raw = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(raw) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, f"file too large (max {MAX_UPLOAD_BYTES // (1024 * 1024)} MB)")
-    text = _upload_text(raw, file.filename)
-    with session_scope() as session:
-        name = product or None
-        if product_id is not None:
-            prod = _scope(session, product_id, user)
-            if prod is not None:
-                name = prod.name
-        try:
-            result = import_reviews_csv(session, text, product=name, source=(source or "csv"),
-                                        mapping=_import_mapping(mapping))
-        except ValueError as err:
-            raise HTTPException(422, str(err))
-    return result
+    def _run_import_reviews() -> dict:
+        text = _upload_text(raw, file.filename)
+        with session_scope() as session:
+            name = product or None
+            if product_id is not None:
+                prod = _scope(session, product_id, user)
+                if prod is not None:
+                    name = prod.name
+            return import_reviews_csv(session, text, product=name, source=(source or "csv"),
+                                      mapping=_import_mapping(mapping))
+    try:
+        return await run_in_threadpool(_run_import_reviews)
+    except ValueError as err:
+        raise HTTPException(422, str(err))
 
 
 @app.get("/snapshot")
@@ -2874,27 +2936,33 @@ def list_investigations(product_id: int | None = None, user: dict = Depends(curr
     and the queue only appeared to advance when the user reloaded the page.
     """
     from echolens.db.models import QueuedInvestigation
-    with session_scope() as session:
+    with read_session() as session:
         p = _scope(session, product_id, user)
-        stmt = select(Investigation).order_by(Investigation.id.desc())
+        stmt = select(
+            Investigation.id, Investigation.status, Investigation.opened_by,
+            Investigation.budget_tier, Investigation.anomaly_id,
+        ).order_by(Investigation.id.desc())
         if p is not None:
             stmt = stmt.where(Investigation.product_id == p.id)
-        rows = session.scalars(stmt).all()
-        out = [{"id": i.id, "status": i.status, "opened_by": i.opened_by,
-                "budget_tier": i.budget_tier, "anomaly_id": i.anomaly_id} for i in rows]
+        out = [{"id": i_id, "status": st, "opened_by": ob,
+                "budget_tier": bt, "anomaly_id": aid}
+               for i_id, st, ob, bt, aid in session.execute(stmt).all()]
 
         # Pending queue entries, as work the watcher can count. `investigation_id`
         # is null until one is claimed, so an entry that already has one is
         # skipped — it is the Investigation row above and must not count twice.
-        q_stmt = select(QueuedInvestigation).where(
+        q_stmt = select(
+            QueuedInvestigation.id, QueuedInvestigation.status, QueuedInvestigation.source,
+            QueuedInvestigation.budget_tier, QueuedInvestigation.anomaly_id,
+        ).where(
             QueuedInvestigation.status.in_(("queued", "running")),
             QueuedInvestigation.investigation_id.is_(None))
         if p is not None:
             q_stmt = q_stmt.where(QueuedInvestigation.product_id == p.id)
-        for q in session.scalars(q_stmt.order_by(QueuedInvestigation.id.desc())).all():
-            out.append({"id": None, "queue_id": q.id, "status": q.status,
-                        "opened_by": q.source, "budget_tier": q.budget_tier,
-                        "anomaly_id": q.anomaly_id})
+        for q_id, q_st, q_src, q_bt, q_aid in session.execute(q_stmt.order_by(QueuedInvestigation.id.desc())).all():
+            out.append({"id": None, "queue_id": q_id, "status": q_st,
+                        "opened_by": q_src, "budget_tier": q_bt,
+                        "anomaly_id": q_aid})
         return {"investigations": out}
 
 
@@ -2914,12 +2982,13 @@ def live_investigations_view(product_id: int | None = None,
 
 
 @app.get("/guards/config")
-def guards_config_view() -> dict:
+def guards_config_view(response: Response) -> dict:
     """The honesty guards in force — constants only, so public like
     /auth/config: {two_source: {min_items, min_sources, support_confidence},
-    single_source_cap, temporal_order, claim_grounding, speculation_label,
+    insufficient_confidence, single_source_cap, temporal_order, claim_grounding, speculation_label,
     guards: [{key, label}]}."""
     from echolens.forensics import guard_config
+    response.headers["Cache-Control"] = "public, max-age=3600"
     return guard_config()
 
 
@@ -3313,57 +3382,72 @@ async def stream_trace(inv_id: int, request: Request,
     # to _scope. Build the same principal shape those dependencies produce, so
     # guest scoping and the role-from-DB lookup apply here too.
     user: dict = dict(GUEST)
-    if settings.auth_required:
-        raw, _via_cookie = session_token(request)
-        ok = False
-        if raw:
-            try:
-                user = principal_from_token(raw)
+    def _check_access() -> None:
+        nonlocal user
+        if settings.auth_required:
+            raw, _via_cookie = session_token(request)
+            ok = False
+            if raw:
+                try:
+                    user = principal_from_token(raw)
+                    ok = True
+                except HTTPException:
+                    ok = False
+            if not ok and settings.allow_guest and not raw:
                 ok = True
-            except HTTPException:
-                ok = False
-        # A guest may tail a demo product's trace, but only when guests are
-        # allowed at all; otherwise a token is still required.
-        if not ok and settings.allow_guest and not raw:
-            ok = True
-        if not ok:
-            raise HTTPException(401, "missing or invalid token")
-    else:
-        user = dict(DEV_ADMIN)
+            if not ok:
+                raise HTTPException(401, "missing or invalid token")
+        else:
+            user = dict(DEV_ADMIN)
 
-    with session_scope() as session:
-        p = _scope(session, product_id, user)
-        _owned(session, Investigation, inv_id, p.id if p else None)
+        with session_scope() as session:
+            p = _scope(session, product_id, user)
+            _owned(session, Investigation, inv_id, p.id if p else None)
+
+    await run_in_threadpool(_check_access)
+
+    def _poll_steps(after_seq: int) -> tuple[str | None, list[tuple[int, dict]]]:
+        with session_scope() as session:
+            inv = session.get(Investigation, inv_id)
+            if inv is None:
+                return None, []
+            steps = session.scalars(select(TraceStep).where(
+                TraceStep.investigation_id == inv_id, TraceStep.seq > after_seq
+            ).order_by(TraceStep.seq)).all()
+            return inv.status, [(t.seq, _trace_dict(t)) for t in steps]
 
     async def gen():
         sent = 0
         started = time.monotonic()
+        last_emit = started
         while True:
             # Stop when the client goes away. Nothing checked this, so closing
             # the tab left the loop running server-side until the case settled.
             if await request.is_disconnected():
                 return
-            if time.monotonic() - started > SSE_MAX_SECONDS:
+            now = time.monotonic()
+            if now - started > SSE_MAX_SECONDS:
                 yield _sse("done", {"status": "stream_timeout"})
                 return
-            with session_scope() as session:
-                inv = session.get(Investigation, inv_id)
-                if inv is None:
-                    yield _sse("error", {"error": "not found"})
-                    return
-                steps = session.scalars(select(TraceStep).where(
-                    TraceStep.investigation_id == inv_id, TraceStep.seq > sent
-                ).order_by(TraceStep.seq)).all()
-                for t in steps:
-                    sent = t.seq
-                    yield _sse("step", _trace_dict(t))
-                if inv.status != "running":
-                    yield _sse("done", {"status": inv.status})
-                    return
+            status, batch = await run_in_threadpool(_poll_steps, sent)
+            if status is None:
+                yield _sse("error", {"error": "not found"})
+                return
+            for seq, payload in batch:
+                sent = seq
+                last_emit = now
+                yield _sse("step", payload)
+            if status != "running":
+                yield _sse("done", {"status": status})
+                return
+            if now - last_emit >= 25.0:
+                last_emit = now
+                yield ": keepalive\n\n"
             # await, not time.sleep: a blocking sleep held a threadpool worker
             # hostage for the entire life of the stream.
             await asyncio.sleep(0.5)
-    return StreamingResponse(gen(), media_type="text/event-stream")
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 class ReviewBody(BaseModel):
@@ -4004,18 +4088,22 @@ async def github_webhook(request: Request) -> dict:
             except ValueError:
                 pass
         from echolens.fixwatch import on_issue_closed
-        with session_scope() as session:
-            try:
-                issue_number = int(issue.get("number", 0))
-            except (TypeError, ValueError):
-                raise HTTPException(400, "issue.number must be an integer")
-            # The closing text may say which version carries the fix.
-            watch = on_issue_closed(session, repo, issue_number, closed_at,
-                                    payload_text=" ".join(str(x) for x in (
-                                        issue.get("title"), issue.get("body"),
-                                        (payload.get("comment") or {}).get("body")) if x))
-            return {"ok": True, "watch_id": watch.id if watch else None,
-                    "status": watch.status if watch else "no_matching_finding"}
+        try:
+            issue_number = int(issue.get("number", 0))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "issue.number must be an integer")
+        payload_text = " ".join(str(x) for x in (
+            issue.get("title"), issue.get("body"),
+            (payload.get("comment") or {}).get("body")) if x)
+
+        def _handle_close() -> dict:
+            with session_scope() as session:
+                watch = on_issue_closed(session, repo, issue_number, closed_at,
+                                        payload_text=payload_text)
+                return {"ok": True, "watch_id": watch.id if watch else None,
+                        "status": watch.status if watch else "no_matching_finding"}
+
+        return await run_in_threadpool(_handle_close)
     return {"ok": True, "ignored": event or "unknown"}
 
 
@@ -4447,45 +4535,51 @@ async def chat_stream(body: ChatBody, request: Request,
     fetch(), which can, so the token never has to ride in a URL. Guest scoping
     and no-spend rules are identical because both routes run _chat_respond.
     """
-    import queue as queue_mod
-
     # Resolve the scope up front so a bad product id is a real 404, not an
     # error event inside a 200 stream.
-    with session_scope() as session:
-        _scope(session, body.product_id, user)
+    def _check_scope() -> None:
+        with session_scope() as session:
+            _scope(session, body.product_id, user)
 
-    q: queue_mod.Queue = queue_mod.Queue()
+    await run_in_threadpool(_check_scope)
+
+    loop = asyncio.get_running_loop()
+    aq: asyncio.Queue = asyncio.Queue()
+
+    def _emit(item: tuple) -> None:
+        if not loop.is_closed():
+            loop.call_soon_threadsafe(aq.put_nowait, item)
 
     def work() -> None:
         try:
-            q.put(("answer", _chat_respond(body, user, on_step=lambda s: q.put(("step", s)))))
+            _emit(("answer", _chat_respond(body, user, on_step=lambda s: _emit(("step", s)))))
         except HTTPException as err:
-            q.put(("error", {"error": str(err.detail), "status": err.status_code}))
+            _emit(("error", {"error": str(err.detail), "status": err.status_code}))
         except Exception as err:
             log.warning("chat_stream_failed", error=f"{type(err).__name__}: {err}")
-            q.put(("error", {"error": "Ask failed — try again."}))
-
-    def take():
-        try:
-            return q.get(timeout=0.5)
-        except queue_mod.Empty:
-            return None
+            _emit(("error", {"error": "Ask failed — try again."}))
 
     threading.Thread(target=work, name="echolens-chat-stream", daemon=True).start()
 
     async def gen():
         started = time.monotonic()
+        last_emit = started
         while True:
             if await request.is_disconnected():
                 return
-            if time.monotonic() - started > CHAT_STREAM_MAX_SECONDS:
+            now = time.monotonic()
+            if now - started > CHAT_STREAM_MAX_SECONDS:
                 yield _sse("error", {"error": "Ask took too long — try again."})
                 yield _sse("done", {})
                 return
-            item = await run_in_threadpool(take)
-            if item is None:
+            try:
+                event, payload = await asyncio.wait_for(aq.get(), timeout=0.5)
+            except asyncio.TimeoutError:
+                if now - last_emit >= 25.0:
+                    last_emit = now
+                    yield ": keepalive\n\n"
                 continue
-            event, payload = item
+            last_emit = now
             yield _sse(event, payload)
             if event in ("answer", "error"):
                 yield _sse("done", {})

@@ -71,6 +71,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=("guest", "team", "signup"))
     parser.add_argument("--port", type=int, default=8020)
+    parser.add_argument("--browser-tests", action="store_true",
+                        help="Allow parallel UI checks on the isolated loopback fixture")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[3]
     sys.path.insert(0, str(root / "backend"))
@@ -91,6 +93,11 @@ def main():
         RUN_INVESTIGATIONS_IN_WEB="false", ALERTS_ENABLED="false",
     )
     import uvicorn
+    if args.browser_tests:
+        # Every browser context shares one loopback address. This process has
+        # a new scratch DB, synthetic users, no connectors and no API keys.
+        from echolens.api.ratelimit import limiter
+        limiter.enabled = False
     from echolens.auth import create_user
     from echolens.db.session import init_db, session_scope
     from echolens.synthetic.demo_story import seed_demo
@@ -101,6 +108,13 @@ def main():
             people = [create_user(db, role + "@example.test", password, role)
                       for role in ("admin", "reviewer", "viewer")]
             demo_details(db, people, share)
+            if args.mode == "team":
+                # Generate the pending member locally. accounts.invite writes
+                # a link record only, with no mailer or delivery route.
+                from echolens.accounts import invite
+                create_user(db, "priya@example.test", password, "admin")
+                create_user(db, "diego@example.test", password, "reviewer")
+                invite(db, "hana@example.test", "viewer", people[0].id)
             if test_link:
                 from echolens.accounts import issue_link
                 # Read only by the owning test runner's private pipe.

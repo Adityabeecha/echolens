@@ -63,10 +63,10 @@
 .contact-cards .pub-legal__section h2,.contact-panel h2 { margin:0; font:650 16px/1.34 var(--el-mono); text-transform:uppercase; }
 .contact-cards .pub-legal__section p { font:400 15px/1.55 var(--el-font); }
 .contact-panel { border:var(--rule); border-radius:12px; padding:16px; box-shadow:var(--key-shadow); display:flex; flex-direction:column; gap:16px; }
-.contact-receiver { align-self:center; width:min(252px,100%); aspect-ratio:1; position:relative; container-type:inline-size; background:url(/receiver-silver.png) center/contain no-repeat; filter:drop-shadow(1px 6px 7px #16140d45); }
+.contact-receiver { align-self:center; width:min(252px,100%); aspect-ratio:1; position:relative; container-type:inline-size; background:url(/receiver-silver.webp) center/contain no-repeat; filter:drop-shadow(1px 6px 7px #16140d45); }
 .contact-receiver > div { position:absolute; inset:42.8% 15% 26.7%; display:grid; align-content:center; text-align:center; gap:1.4cqw; color:#ffead0; text-shadow:0 0 .8cqw #fdad5e80; font:500 4cqw/1 var(--el-mono); background:radial-gradient(#211c17,#0c0b0b); border-radius:2cqw; }
 .contact-receiver b { font-size:8cqw; letter-spacing:.08em; }
-[data-theme=dark] .contact-receiver { background-image:url(/receiver-graphite.png); }
+[data-theme=dark] .contact-receiver { background-image:url(/receiver-graphite.webp); }
 .contact-panel section { border:var(--rule); background:var(--el-soft); padding:16px; text-align:center; }
 .contact-panel p { font:500 13px var(--el-mono); text-transform:uppercase; }
 .contact-panel a.el-btn { display:flex; margin-top:12px; white-space:normal; text-decoration:none; color:#161410; }

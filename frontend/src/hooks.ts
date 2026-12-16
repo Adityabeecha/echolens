@@ -53,16 +53,18 @@ export function useElementWidth<E extends HTMLElement>(): [(node: E | null) => v
 // served one screen another screen's data. Cleared on product switch and on
 // sign-out, so nothing crosses a product or a user.
 const CACHE_MAX = 200;
-const asyncCache = new Map<string, unknown>();
+const asyncCache = new Map<string, { value: unknown; at: number }>();
+const inFlightCache = new Map<string, Promise<unknown>>();
 
 /** Drop every cached read. Call on product switch and sign-out. */
 export function clearAsyncCache(): void {
   asyncCache.clear();
+  inFlightCache.clear();
 }
 
 function remember(key: string, value: unknown): void {
   asyncCache.delete(key);              // re-insert = most recent
-  asyncCache.set(key, value);
+  asyncCache.set(key, { value, at: Date.now() });
   if (asyncCache.size > CACHE_MAX) asyncCache.delete(asyncCache.keys().next().value as string);
 }
 
@@ -95,7 +97,7 @@ function depsKey(deps: unknown[]): string {
 // `loading` is true only while there is nothing to show; `refreshing` is true
 // while a cached result is being revalidated. Pass `opts.key` to share a cache
 // entry between call sites deliberately.
-export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = [], opts?: { key?: string }): {
+export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = [], opts?: { key?: string; staleTime?: number }): {
   data: T | null;
   error: string | null;
   loading: boolean;
@@ -105,8 +107,9 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = [], opts?: {
   const site = useRef<string | null>(null);
   if (site.current == null) site.current = callSite() || fn.toString();
   const key = `${opts?.key ?? site.current}|${depsKey(deps)}`;
-  const hit = asyncCache.has(key);
-  const [data, setData] = useState<T | null>(() => (hit ? (asyncCache.get(key) as T) : null));
+  const cached = asyncCache.get(key);
+  const hit = cached !== undefined;
+  const [data, setData] = useState<T | null>(() => (hit ? (cached.value as T) : null));
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(!hit);
   const [refreshing, setRefreshing] = useState(false);
@@ -121,17 +124,32 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = [], opts?: {
     const mine = ++seq.current;
     const current = () => alive && seq.current === mine;
     const ctl = new AbortController();
-    if (asyncCache.has(key)) {
-      // Show what we had for these deps at once; revalidate behind it.
-      setData(asyncCache.get(key) as T);
+    const entry = asyncCache.get(key);
+    if (entry !== undefined) {
+      setData(entry.value as T);
       setLoading(false);
+      // Skip redundant background revalidation when within staleTime (unless explicitly reloaded).
+      if (tick === 0 && opts?.staleTime && Date.now() - entry.at < opts.staleTime) {
+        setRefreshing(false);
+        return () => { alive = false; };
+      }
       setRefreshing(true);
     } else {
       setLoading(true);
     }
     let again = false;
-    Promise.resolve()
-      .then(() => withSignal(ctl.signal, fn))
+    const sharedKey = opts?.key ? key : null;
+    let promise: Promise<T>;
+    if (sharedKey && tick === 0 && inFlightCache.has(sharedKey)) {
+      promise = inFlightCache.get(sharedKey) as Promise<T>;
+    } else {
+      promise = Promise.resolve().then(() => withSignal(ctl.signal, fn));
+      if (sharedKey) {
+        inFlightCache.set(sharedKey, promise);
+        promise.finally(() => { if (inFlightCache.get(sharedKey) === promise) inFlightCache.delete(sharedKey); });
+      }
+    }
+    promise
       .then((d) => current() && (remember(key, d), setData(d), setError(null)))
       .catch((e) => {
         if (!current()) return;
@@ -150,7 +168,8 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = [], opts?: {
       });
     return () => {
       alive = false;
-      ctl.abort();
+      // Don't abort a shared in-flight request that another subscriber still awaits.
+      if (!sharedKey) ctl.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick]);
@@ -281,6 +300,8 @@ export function useWorkWatcher(
   const inFlight = useRef<{ busy: number; running: Set<number> } | null>(null);
 
   useEffect(() => {
+    // Public routes and unverified deep links have no active workspace yet.
+    if (productId == null) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let failures = 0;
@@ -288,6 +309,10 @@ export function useWorkWatcher(
 
     const tick = async () => {
       if (stopped) return;
+      if (typeof document !== "undefined" && document.hidden) {
+        timer = setTimeout(tick, intervalMs);
+        return;
+      }
       let busy = 0;
       try {
         const r = await api.investigations();

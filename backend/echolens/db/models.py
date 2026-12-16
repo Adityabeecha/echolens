@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import Float, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -25,7 +25,11 @@ class Base(DeclarativeBase):
 
 class Review(Base):
     __tablename__ = "reviews"
-    __table_args__ = (UniqueConstraint("ext_id", "product", name="uq_reviews_ext_product"),)
+    __table_args__ = (
+        UniqueConstraint("ext_id", "product", name="uq_reviews_ext_product"),
+        Index("ix_reviews_product_created", "product", "created_at"),
+        Index("ix_reviews_product_rating_created", "product", "rating", "created_at"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     source: Mapped[str] = mapped_column(String(32), default="play_store", index=True)
@@ -35,7 +39,7 @@ class Review(Base):
     version: Mapped[str | None] = mapped_column(String(32), index=True)
     os_version: Mapped[str | None] = mapped_column(String(32), index=True)
     created_at: Mapped[datetime] = mapped_column(index=True)
-    embedding: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    embedding: Mapped[list | None] = mapped_column(JSON, nullable=True, deferred=True)
     # v1.0: which tracked product/app this row belongs to (package name)
     product: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     # Detected language ("en", "es", "und" = undetermined) and, for non-English
@@ -47,6 +51,7 @@ class Review(Base):
 
 class Issue(Base):
     __tablename__ = "issues"
+    __table_args__ = (Index("ix_issues_product_created", "product", "created_at"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     # Repo-qualified ("owner/repo#123") and NOT globally unique: two tracked
@@ -58,7 +63,7 @@ class Issue(Base):
     state: Mapped[str] = mapped_column(String(16), default="open")
     reactions: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(index=True)
-    embedding: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    embedding: Mapped[list | None] = mapped_column(JSON, nullable=True, deferred=True)
     labels: Mapped[list | None] = mapped_column(JSON, nullable=True)  # v1.0 GitHub labels
     product: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
 
@@ -73,7 +78,7 @@ class Post(Base):
     subreddit: Mapped[str | None] = mapped_column(String(64))
     text_snippet: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(index=True)
-    embedding: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    embedding: Mapped[list | None] = mapped_column(JSON, nullable=True, deferred=True)
     product: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
 
 
@@ -88,6 +93,7 @@ class FeedbackEntry(Base):
     __tablename__ = "feedback_entries"
     __table_args__ = (
         UniqueConstraint("ext_id", "product", name="uq_feedback_entries_ext_product"),
+        Index("ix_feedback_entries_product_created", "product", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -99,7 +105,7 @@ class FeedbackEntry(Base):
     priority: Mapped[str | None] = mapped_column(String(16), nullable=True)  # p0..p3
     status: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(index=True)
-    embedding: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    embedding: Mapped[list | None] = mapped_column(JSON, nullable=True, deferred=True)
     meta_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
@@ -255,6 +261,9 @@ class SavedView(Base):
 
 class AnomalyEvent(Base):
     __tablename__ = "anomaly_events"
+    __table_args__ = (
+        Index("ix_anomaly_events_prod_status_merged", "product_id", "status", "merged_into_id"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     slug: Mapped[str | None] = mapped_column(String(64), unique=True)  # "demo1"
@@ -286,10 +295,13 @@ class QueuedInvestigation(Base):
     stops at the daily cap instead of dropping the remainder on the floor.
     """
     __tablename__ = "investigation_queue"
+    __table_args__ = (
+        Index("ix_inv_queue_prod_status_order", "product_id", "status", "priority", "selection_order"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     product_id: Mapped[int | None] = mapped_column(nullable=True, index=True)
-    anomaly_id: Mapped[int | None] = mapped_column(ForeignKey("anomaly_events.id"))
+    anomaly_id: Mapped[int | None] = mapped_column(ForeignKey("anomaly_events.id"), index=True)
     # queued|running|done|cancelled|failed
     status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
     # anomaly|manual_theme — manual picks rank below real spikes
@@ -322,6 +334,7 @@ class WorkerJob(Base):
     never run the same job, and runs the same function the thread would have.
     """
     __tablename__ = "worker_jobs"
+    __table_args__ = (Index("ix_worker_jobs_status_id", "status", "id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     # run|claimed|extend|resume|challenge|slack_challenge — see api/app.py _job_targets
@@ -368,6 +381,7 @@ class FixWatch(Base):
     Lifecycle: issue_open → (issue closes) [waiting_for_release →] watching → confirmed | persists_reopened,
     and later possibly → regressed if the fixed theme re-spikes."""
     __tablename__ = "fix_watches"
+    __table_args__ = (Index("ix_fix_watches_prod_status", "product_id", "status"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     finding_id: Mapped[int] = mapped_column(ForeignKey("findings.id"), index=True)
@@ -412,9 +426,12 @@ class TriageDecision(Base):
 
 class Investigation(Base):
     __tablename__ = "investigations"
+    __table_args__ = (
+        Index("ix_investigations_prod_status_created", "product_id", "status", "created_at"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    anomaly_id: Mapped[int | None] = mapped_column(ForeignKey("anomaly_events.id"))
+    anomaly_id: Mapped[int | None] = mapped_column(ForeignKey("anomaly_events.id"), index=True)
     status: Mapped[str] = mapped_column(String(32), default="running")
     # running|resolved|insufficient_evidence|needs_human|budget_exhausted
     opened_by: Mapped[str] = mapped_column(String(16), default="anomaly")  # anomaly|manual
@@ -468,6 +485,7 @@ class EvidenceRow(Base):
 
 class TraceStep(Base):
     __tablename__ = "trace_steps"
+    __table_args__ = (Index("ix_trace_steps_inv_seq", "investigation_id", "seq"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     investigation_id: Mapped[int] = mapped_column(ForeignKey("investigations.id"), index=True)
@@ -481,6 +499,7 @@ class TraceStep(Base):
 
 class Finding(Base):
     __tablename__ = "findings"
+    __table_args__ = (Index("ix_findings_prod_created", "product_id", "created_at"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     investigation_id: Mapped[int] = mapped_column(ForeignKey("investigations.id"), index=True)
@@ -662,6 +681,10 @@ class ReviewRequest(Base):
 
 class LLMCall(Base):
     __tablename__ = "llm_calls"
+    __table_args__ = (
+        Index("ix_llm_calls_prod_created", "product_id", "created_at"),
+        Index("ix_llm_calls_inv_created", "investigation_id", "created_at"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     investigation_id: Mapped[int | None] = mapped_column(ForeignKey("investigations.id"), index=True)

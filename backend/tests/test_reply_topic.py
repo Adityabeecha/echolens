@@ -91,3 +91,18 @@ def test_full_drafts_keep_verified_shipped_and_holding_states_distinct():
             "Thanks for letting us know. Could you tell us your app version, "
             "which device you used and what you were doing when it happened?"
         )
+
+def test_alternate_english_wording_preserves_verification_and_version_boundaries():
+    for topic in ("", "Opening 4K videos crashes the viewer", "Crash in v3.2.1", "20.3% of reviews"):
+        for version, verified in [(None, False), ("3.2.1", False), ("3.2.1", True), (None, True)]:
+            variants = {draft_reply(topic, version, verified, tone=t) for t in ("concise", "warm", "formal")}
+            assert len(variants) == 3
+            for text in variants:
+                assert 0 < len(text) <= 350 and "20.3%" not in text
+                assert ("verified a fix" in text) is verified
+                if version:
+                    assert "v3.2.1" in text
+                if not verified:
+                    assert "latest update" not in text and "verified" not in text
+                if not verified and not version:
+                    assert "device" in text and "update" not in text

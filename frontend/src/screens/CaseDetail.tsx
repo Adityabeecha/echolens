@@ -79,6 +79,7 @@ export function CaseDetail({
     const stop = () => { finished = true; if (timer) { clearTimeout(timer); timer = null; } };
     const schedule = () => { if (alive && !finished) timer = setTimeout(() => { void tick(); }, 1500); };
     const tick = async () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       const mine = ++loadSeq.current;
       try {
         const d = await api.investigation(caseId);
@@ -101,7 +102,7 @@ export function CaseDetail({
   // The citation map follows the finding: refetch when it, or a struck exhibit, changes.
   const proofKey = inv ? `${inv.finding?.id ?? 0}:${inv.evidence.length}:${inv.evidence.filter((e) => e.rejected).length}:${inv.status}` : "";
   const cites = useAsync(() => (inv?.finding ? api.citations(caseId) : Promise.resolve(null)), [caseId, proofKey]);
-  const cfg = useAsync(() => api.guardsConfig(), []);
+  const cfg = useAsync(() => api.guardsConfig(), [], { key: "guards-config", staleTime: 10 * 60_000 });
   const [retrying, setRetrying] = useState(false);
   const tryAgain = async () => {
     if (!inv) return;
@@ -112,9 +113,13 @@ export function CaseDetail({
     } catch (e) { setError(errorMessage(e)); }
     finally { setRetrying(false); }
   };
-  // The same per-problem numbers Today shows. The page used the WHOLE app's
-  // rating fall (−0.89★) where Today said this problem costs −0.23★.
-  const measured = useAsync(() => api.overview(caseId).then((o) => o.focus ?? null), [caseId, proofKey]);
+  // The same per-problem numbers Today shows. Wait for `inv` so we don't fire
+  // /today/overview twice on mount (once with proofKey="" and again when inv loads).
+  const measured = useAsync(
+    () => (inv ? api.overview(caseId).then((o) => o.focus ?? null) : Promise.resolve(null)),
+    [caseId, proofKey],
+    { key: "case-overview", staleTime: 20_000 },
+  );
   const wide = useMediaQuery(RAIL_QUERY);
   const phone = useMediaQuery("(max-width: 767px)");
   const [lit, setLit] = useState<Lit>(null);

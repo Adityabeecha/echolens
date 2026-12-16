@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import threading
 from contextlib import contextmanager
 from typing import Iterator
 
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from echolens.config import settings
@@ -11,6 +12,24 @@ from echolens.db.models import Base
 
 _engine = None
 _SessionLocal: sessionmaker | None = None
+_engine_lock = threading.Lock()
+
+
+def _configure_sqlite(dbapi_conn, _connection_record) -> None:
+    """Enable WAL mode and a busy timeout on SQLite so concurrent background
+    threads don't immediately hit 'database is locked' against API requests."""
+    cur = dbapi_conn.cursor()
+    try:
+        cur.execute("PRAGMA busy_timeout=5000")
+        cur.execute("PRAGMA foreign_keys=ON")
+        mode = cur.execute("PRAGMA journal_mode").fetchone()
+        if mode and str(mode[0]).lower() not in ("memory", "wal"):
+            cur.execute("PRAGMA journal_mode=WAL")
+            cur.execute("PRAGMA synchronous=NORMAL")
+    except Exception:
+        pass
+    finally:
+        cur.close()
 
 # Additive columns introduced after the first schema was created. create_all()
 # makes new *tables* but never ALTERs existing ones, so we add these by hand.
@@ -91,6 +110,8 @@ def _engine_kwargs(url: str) -> dict:
         return {"connect_args": {"check_same_thread": False}}
     if url.startswith("postgresql"):
         return {
+            "pool_size": 5,
+            "max_overflow": 5,
             "pool_pre_ping": True,
             "pool_recycle": 240,
             "pool_timeout": 20,
@@ -101,6 +122,7 @@ def _engine_kwargs(url: str) -> dict:
                 "keepalives_interval": 10,
                 "keepalives_count": 3,
                 "tcp_user_timeout": 20_000,  # ms; bounds a write into a dead socket
+                "options": "-c statement_timeout=15000",
             },
         }
     return {}
@@ -109,9 +131,14 @@ def _engine_kwargs(url: str) -> dict:
 def get_engine(db_url: str | None = None):
     global _engine, _SessionLocal
     if _engine is None or db_url is not None:
-        url = _with_driver(db_url or settings.echolens_db_url)
-        _engine = create_engine(url, **_engine_kwargs(url))
-        _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
+        with _engine_lock:
+            if _engine is None or db_url is not None:
+                url = _with_driver(db_url or settings.echolens_db_url)
+                eng = create_engine(url, **_engine_kwargs(url))
+                if url.startswith("sqlite"):
+                    event.listen(eng, "connect", _configure_sqlite)
+                _engine = eng
+                _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
     return _engine
 
 
@@ -122,13 +149,18 @@ def init_db(db_url: str | None = None) -> None:
     Base.metadata.create_all(engine)
     inspector = inspect(engine)
     existing_tables = set(inspector.get_table_names())
+    cols_by_table: dict[str, set[str]] = {}
     with engine.begin() as conn:
         for table, column, ddl_type in _ADDITIVE_COLUMNS:
             if table not in existing_tables:
                 continue
-            cols = {c["name"] for c in inspector.get_columns(table)}
+            cols = cols_by_table.get(table)
+            if cols is None:
+                cols = {c["name"] for c in inspector.get_columns(table)}
+                cols_by_table[table] = cols
             if column not in cols:
                 conn.execute(text(f'ALTER TABLE {table} ADD COLUMN {column} {ddl_type}'))
+                cols.add(column)
     _migrate_product_scoped_external_ids(engine)
     # v8.0: create Products from existing bindings and scope legacy rows (idempotent).
     try:
@@ -253,5 +285,17 @@ def session_scope(db_url: str | None = None) -> Iterator[Session]:
     except Exception:
         session.rollback()
         raise
+    finally:
+        session.close()
+
+
+@contextmanager
+def read_session(db_url: str | None = None) -> Iterator[Session]:
+    """Read-only session that avoids sending an extra COMMIT round-trip."""
+    get_engine(db_url)
+    assert _SessionLocal is not None
+    session = _SessionLocal()
+    try:
+        yield session
     finally:
         session.close()

@@ -10,7 +10,6 @@ const LETTERS = "ABCDEFGH";
 const TILTS = [-0.5, 0.4, -0.3, 0.6, -0.6, 0.3, -0.4, 0.5];
 
 interface ShareError {
-  message: string;
   status: number | null;
 }
 
@@ -89,7 +88,7 @@ export function SharedBrief({ token }: { token: string }) {
     api.publicShare(token)
       .then((b) => { if (alive) setBrief(b); })
       .catch((e: Error & { status?: number }) => {
-        if (alive) setError({ message: e.message, status: typeof e.status === "number" ? e.status : null });
+        if (alive) setError({ status: typeof e.status === "number" ? e.status : null });
       });
     return () => { alive = false; };
   }, [token]);
@@ -105,7 +104,6 @@ export function SharedBrief({ token }: { token: string }) {
     ? stampFor({ support_level: verdict.support_level, needs_review: verdict.needs_review, fix: verdict.fix })
     : null;
   const sure = verdict && verdict.confidence > 0 ? Math.round(verdict.confidence * 100) : null;
-  const shortToken = token.length > 14 ? `${token.slice(0, 12)}…` : token;
   const errMeta = error ? classifyError(error) : null;
 
   const topPill = error && errMeta
@@ -152,9 +150,9 @@ export function SharedBrief({ token }: { token: string }) {
               <h1>{errMeta.title}</h1>
               <p>{errMeta.copy}</p>
               <div className="pub-share__meta-grid">
-                <div><span>LINK ID</span><b>{shortToken}</b></div>
+                <div><span>ACCESS</span><b>Public link</b></div>
                 <div><span>STATUS</span><b className="is-revoked">{errMeta.statusText}</b></div>
-                <div><span>SERVER RESPONSE</span><b>{error.message.replace(/\.$/, "")}</b></div>
+                <div><span>SERVER RESPONSE</span><b>{error.status == null ? "No response" : "HTTP " + error.status}</b></div>
               </div>
               <div className="pub-share__expired-actions">
                 {errMeta.retryable ? (
